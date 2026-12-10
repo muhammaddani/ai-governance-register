@@ -1,13 +1,12 @@
 mod auth;
-mod model;
 mod store;
 mod web;
 
 use std::{env, path::PathBuf};
 
+use ai_governance_register::model::Role;
 use anyhow::{Context, Result, bail};
 use auth::User;
-use model::Role;
 use store::Store;
 use tokio::net::TcpListener;
 

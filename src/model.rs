@@ -68,7 +68,7 @@ pub enum Automation {
     ExternalAction,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Risk {
     Low,
@@ -214,7 +214,12 @@ pub struct Permissions {
 }
 
 impl Case {
-    pub fn create(id: u64, owner: &Actor, mut fields: RequestFields) -> Result<(Self, AuditEvent)> {
+    pub fn create(
+        id: u64,
+        owner: &Actor,
+        mut fields: RequestFields,
+        now: OffsetDateTime,
+    ) -> Result<(Self, AuditEvent)> {
         if owner.role != Role::Requester {
             return Err(DomainError::Forbidden.into());
         }
@@ -227,7 +232,7 @@ impl Case {
             fields,
             evidence: Vec::new(),
             review_on: None,
-            updated_at: timestamp(),
+            updated_at: timestamp(now),
         };
         let mut event = case.event(owner, "created", None, None);
         event.fields = Some(case.fields.clone());
@@ -260,7 +265,13 @@ impl Case {
             .collect()
     }
 
-    pub fn apply(&mut self, actor: &Actor, revision: u64, action: Action) -> Result<AuditEvent> {
+    pub fn apply(
+        &mut self,
+        actor: &Actor,
+        revision: u64,
+        action: Action,
+        now: OffsetDateTime,
+    ) -> Result<AuditEvent> {
         if !self.visible_to(actor) {
             return Err(DomainError::NotFound.into());
         }
@@ -341,7 +352,7 @@ impl Case {
                     .map_err(|_| {
                         DomainError::Invalid("Tanggal tinjau ulang harus berformat YYYY-MM-DD.")
                     })?;
-                if date < OffsetDateTime::now_utc().date() {
+                if date < now.date() {
                     return Err(
                         DomainError::Invalid("Tanggal tinjau ulang tidak boleh lewat.").into(),
                     );
@@ -372,7 +383,7 @@ impl Case {
         };
 
         self.revision += 1;
-        self.updated_at = timestamp();
+        self.updated_at = timestamp(now);
         let mut event = self.event(actor, action_name, Some(previous), note);
         event.fields = fields;
         event.evidence = evidence;
@@ -419,8 +430,57 @@ fn clean(value: &mut String, limit: usize, message: &'static str) -> Result<()> 
     Ok(())
 }
 
-pub fn timestamp() -> String {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .expect("valid UTC timestamp")
+fn timestamp(now: OffsetDateTime) -> String {
+    now.format(&Rfc3339).expect("valid UTC timestamp")
+}
+
+#[derive(Serialize)]
+pub struct CaseView {
+    #[serde(flatten)]
+    case: Case,
+    risk: Risk,
+    missing_controls: Vec<Control>,
+    permissions: Permissions,
+}
+
+impl CaseView {
+    pub fn new(case: Case, user: &Actor) -> Self {
+        Self {
+            risk: case.fields.risk(),
+            missing_controls: case.missing_controls(),
+            permissions: case.permissions(user),
+            case,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct RegisterView {
+    pub today: String,
+    pub cases: Vec<CaseView>,
+}
+
+#[derive(Serialize)]
+pub struct DetailView {
+    pub case: CaseView,
+    pub audit: Vec<AuditEvent>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct AuditBundle {
+    pub schema_version: u32,
+    pub risk: Risk,
+    pub case: Case,
+    pub audit: Vec<AuditEvent>,
+}
+
+impl AuditBundle {
+    pub fn new(case: Case, audit: Vec<AuditEvent>) -> Self {
+        Self {
+            schema_version: 1,
+            risk: case.fields.risk(),
+            case,
+            audit,
+        }
+    }
 }

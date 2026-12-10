@@ -2,11 +2,15 @@
 
 Sistem informasi untuk tim operasi, risiko, dan audit yang perlu mendata penggunaan AI, memeriksa kontrol, dan mendokumentasikan keputusan sebelum penggunaan disetujui. Setiap pengajuan menyimpan tujuan, unit pemilik, klasifikasi data, tingkat otomatisasi, dan tanggal peninjauan kembali.
 
+[Coba demo publik](https://muhammaddani.github.io/ai-governance-register/) · [Pemeriksaan dan deployment](https://github.com/muhammaddani/ai-governance-register/actions)
+
+Demo menyediakan tiga tombol peran dan empat pengajuan fiktif. Gunakan **Ganti peran** untuk meneruskan pengajuan yang sama saat berpindah antara Pengaju, Peninjau, dan Auditor. Aturan risiko dan persetujuan berjalan dari modul Rust yang dikompilasi ke WebAssembly. Data demo disimpan untuk tab itu melalui `sessionStorage` dan akan kembali ke kasus awal ketika tab ditutup atau data demo diatur ulang. Gunakan mode `serve` untuk mode organisasi dengan akun terpisah dan database persisten.
+
 ## Mengapa proyek ini
 
 OECD memperkirakan sekitar 20% perusahaan dengan minimal 10 pekerja dan 52% perusahaan besar telah menggunakan AI pada 2025. Di Indonesia, Komdigi sedang menyiapkan rancangan Perpres Peta Jalan AI dan Etika AI, dengan perhatian pada perlindungan data, transparansi, dan pengawasan manusia. Register ini mendemokan satu proses kerja yang mendukung kebutuhan tersebut. [OECD Digital Economy and Society Outlook 2026](https://www.oecd.org/en/publications/oecd-digital-economy-and-society-outlook-2026_022ed474-en/full-report/digital-technology-diffusion-and-the-economy_b355e780.html) · [Komdigi](https://www.komdigi.go.id/berita/siaran-pers/detail/meutya-hafid-dan-josephine-teo-sepakat-kepercayaan-digital-jadi-fondasi-inovasi-dan-pertumbuhan-ekonomi)
 
-## Menjalankan demo
+## Menjalankan demo lokal dengan server Rust
 
 ```sh
 cargo run --locked -- demo
@@ -27,7 +31,7 @@ Buka [http://127.0.0.1:3085](http://127.0.0.1:3085). Halaman masuk menyediakan t
 3. Sebagai pengaju, masukkan referensi untuk perlindungan data, pengawasan manusia, dan evaluasi. Ajukan ulang.
 4. Sebagai peninjau, catat alasan persetujuan dan tanggal tinjau ulang. Sebagai auditor, unduh riwayat tindakan dan periksa pelaku, waktu, serta revisinya.
 
-Risiko dihitung dengan aturan yang bisa ditelusuri. Data terbatas atau tindakan otomatis ke sistem luar memicu risiko tinggi. Data internal atau AI yang memberi rekomendasi memicu paling sedikit risiko sedang. Risiko sedang memerlukan bukti perlindungan data. Risiko tinggi juga memerlukan bukti pengawasan manusia dan evaluasi. Peninjau menentukan keputusan akhir.
+Risiko dihitung dengan aturan yang bisa ditelusuri. Data terbatas atau tindakan otomatis ke sistem luar memicu risiko tinggi. Penggunaan data internal tanpa tindakan eksternal memicu risiko sedang. Penggunaan data publik tanpa tindakan eksternal dikelompokkan sebagai risiko rendah. Risiko sedang memerlukan bukti perlindungan data. Risiko tinggi juga memerlukan bukti pengawasan manusia dan evaluasi. Peninjau menentukan keputusan akhir.
 
 ## Cara kerja
 
@@ -59,7 +63,14 @@ cargo build --locked
 python scripts/verify_workflow.py target/debug/ai-governance-register
 ```
 
-Skenario HTTP mencakup hak akses ketiga peran, bukti wajib, revisi kedaluwarsa, persetujuan, ekspor audit, dan peninjauan ulang setelah server dimulai ulang.
+Skenario HTTP mencakup hak akses ketiga peran, bukti wajib, revisi kedaluwarsa, persetujuan, ekspor audit, dan peninjauan ulang setelah server dimulai ulang. Pengujian WebAssembly memeriksa perpindahan peran, pemulihan data di tab yang sama, dan isolasi antara dua sesi demo.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked --release --lib --target wasm32-unknown-unknown
+python scripts/build_demo.py
+node scripts/verify_sandbox.mjs
+```
 
 ### Membuka biner demo dari workspace Windows ini
 

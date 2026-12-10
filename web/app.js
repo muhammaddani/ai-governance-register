@@ -2,6 +2,11 @@
 
 const $ = (id) => document.getElementById(id);
 const state = { user: null, cases: [], today: "", view: "all", detail: null, editor: null };
+const scriptUrl = document.currentScript.src;
+const publicDemo = document.documentElement.dataset.mode === "sandbox";
+const sandboxReady = publicDemo
+  ? import(new URL("./sandbox.mjs", scriptUrl)).then(({ loadSandbox }) => loadSandbox())
+  : null;
 
 const statuses = {
   draft: "Draf", in_review: "Ditinjau", changes_requested: "Perlu revisi",
@@ -35,6 +40,7 @@ const timestampFormatter = new Intl.DateTimeFormat("id-ID", {
 });
 
 async function request(path, { method = "GET", body } = {}) {
+  if (sandboxReady) return (await sandboxReady).request(path, { method, body });
   const headers = {};
   if (method !== "GET") headers["X-Registry-Intent"] = "write";
   if (body) headers["Content-Type"] = "application/json";
@@ -48,6 +54,18 @@ async function request(path, { method = "GET", body } = {}) {
     throw error;
   }
   return data;
+}
+
+async function downloadAudit(id) {
+  try {
+    const data = await request("/api/cases/" + id + "/export");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const link = make("a", { href: url, download: "ai-register-" + id + ".json" });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    alertMessage($("detail-error"), error.message);
+  }
 }
 
 function make(tag, attributes = {}, ...children) {
@@ -212,7 +230,9 @@ function renderDetail({ case: item, audit }) {
   }
   if (item.permissions.reopen) actions.append(button("Mulai tinjau ulang", () => openDecision(item, "reopen")));
   if (item.permissions.retire) actions.append(button("Hentikan penggunaan", () => openDecision(item, "retire"), "danger"));
-  actions.append(make("a", { class: "button small", href: "/api/cases/" + item.id + "/export" }, "Unduh jejak audit"));
+  actions.append(publicDemo
+    ? button("Unduh jejak audit", () => downloadAudit(item.id), "small")
+    : make("a", { class: "button small", href: "/api/cases/" + item.id + "/export" }, "Unduh jejak audit"));
 
   const evidence = make("section", {}, make("h3", {}, "Bukti kontrol"));
   if (item.missing_controls.length) {
@@ -347,6 +367,17 @@ $("logout").addEventListener("click", async () => {
   }
 });
 
+$("reset-sandbox").addEventListener("click", async () => {
+  if (!window.confirm("Kembalikan pengajuan di tab ini ke data contoh awal?")) return;
+  try {
+    (await sandboxReady).reset();
+    showLogin();
+    notify("Data demo sudah diatur ulang.");
+  } catch (error) {
+    alertMessage($("login-error"), error.message);
+  }
+});
+
 for (const node of document.querySelectorAll("[data-view]")) {
   node.addEventListener("click", () => {
     state.view = node.dataset.view;
@@ -382,6 +413,14 @@ $("editor-form").addEventListener("submit", async (event) => {
     submit.disabled = false;
   }
 });
+
+if (publicDemo) {
+  $("login-form").hidden = true;
+  $("login-title").textContent = "Coba demo tiga peran";
+  $("sandbox-info").hidden = false;
+  $("reset-sandbox").hidden = false;
+  $("logout").textContent = "Ganti peran";
+}
 
 Promise.all([
   request("/api/config"),

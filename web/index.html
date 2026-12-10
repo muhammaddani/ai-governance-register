@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Register AI — Tata kelola penggunaan AI</title>
   <meta name="description" content="Sistem informasi untuk mengelola pengajuan, risiko, bukti kontrol, dan tinjauan penggunaan AI.">
-  <link rel="stylesheet" href="/assets/styles.css">
-  <script src="/assets/app.js" defer></script>
+  <link rel="stylesheet" href="./assets/styles.css">
+  <script src="./assets/app.js" defer></script>
 </head>
 <body>
   <main id="login" class="login-screen" hidden>
@@ -20,9 +20,10 @@
       <form id="login-form" class="stack">
         <label>Nama pengguna<input name="username" required autocomplete="username" maxlength="48"></label>
         <label>Kata sandi<input name="password" required type="password" autocomplete="current-password" maxlength="256"></label>
-        <p id="login-error" class="form-error" role="alert" hidden></p>
         <button class="button primary" type="submit">Masuk</button>
       </form>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <p id="sandbox-info" hidden>Pilih salah satu peran. Perubahan hanya ada di tab ini dan berlaku saat kamu berganti peran. Gunakan data fiktif.</p>
       <div id="demo-options" class="demo-options" hidden>
         <p>Masuk dengan akun demo</p>
         <div class="button-row">
@@ -30,6 +31,7 @@
           <button type="button" class="button small" data-demo="peninjau">Peninjau</button>
           <button type="button" class="button small" data-demo="auditor">Auditor</button>
         </div>
+        <button id="reset-sandbox" type="button" class="button small" hidden>Atur ulang data demo</button>
       </div>
     </section>
   </main>

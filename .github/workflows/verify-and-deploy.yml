@@ -1,0 +1,53 @@
+name: Verify and deploy Register AI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - name: Check and build server
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked -- -D warnings
+          cargo +stable build --locked
+          python3 scripts/verify_workflow.py target/debug/ai-governance-register
+      - name: Build and test browser demo
+        run: |
+          cargo +stable clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
+          cargo +stable build --locked --release --lib --target wasm32-unknown-unknown
+          python3 scripts/build_demo.py
+          node --check web/app.js
+          node scripts/verify_sandbox.mjs
+      - name: Save website artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: target/pages
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.publication.outputs.page_url }}
+    steps:
+      - name: Deploy public demo
+        id: publication
+        uses: actions/deploy-pages@v4

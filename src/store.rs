@@ -6,13 +6,13 @@ use redb::{
     WriteTransaction,
 };
 
-use crate::{
-    auth::User,
-    model::{
-        Action, Actor, AuditEvent, Automation, Case, Control, DataClass, DomainError,
-        RequestFields, Role,
-    },
+use ai_governance_register::{
+    fixtures,
+    model::{Action, Actor, AuditEvent, Case, DomainError, RequestFields},
 };
+use time::OffsetDateTime;
+
+use crate::auth::User;
 
 const USERS: TableDefinition<&str, &[u8]> = TableDefinition::new("users");
 const CASES: TableDefinition<u64, &[u8]> = TableDefinition::new("cases");
@@ -100,7 +100,7 @@ impl Store {
     pub fn create_case(&self, actor: &Actor, fields: RequestFields) -> Result<Case> {
         let tx = self.database.begin_write()?;
         let id = next_id(&tx)?;
-        let (case, event) = Case::create(id, actor, fields)?;
+        let (case, event) = Case::create(id, actor, fields, OffsetDateTime::now_utc())?;
         save_case(&tx, &case, &event)?;
         tx.commit()?;
         Ok(case)
@@ -113,7 +113,7 @@ impl Store {
             let value = table.get(id)?.ok_or(DomainError::NotFound)?;
             serde_json::from_slice::<Case>(value.value())?
         };
-        let event = case.apply(actor, revision, action)?;
+        let event = case.apply(actor, revision, action, OffsetDateTime::now_utc())?;
         save_case(&tx, &case, &event)?;
         tx.commit()?;
         Ok(case)
@@ -126,148 +126,26 @@ impl Store {
             if !users.is_empty()? {
                 return Ok(());
             }
-            for (username, name, role, password) in [
-                (
-                    "pengaju",
-                    "Nadia Putri",
-                    Role::Requester,
-                    "demo-pengaju-2026",
-                ),
-                (
-                    "peninjau",
-                    "Arif Wibowo",
-                    Role::Reviewer,
-                    "demo-peninjau-2026",
-                ),
-                ("auditor", "Rani Sari", Role::Auditor, "demo-auditor-2026"),
-            ] {
-                let user = User::new(username, name, role, password)?;
+            for actor in fixtures::actors() {
+                let user = User::new(
+                    &actor.username,
+                    &actor.name,
+                    actor.role,
+                    &format!("demo-{}-2026", actor.username),
+                )?;
                 let encoded = serde_json::to_vec(&user)?;
-                users.insert(username, encoded.as_slice())?;
+                users.insert(actor.username.as_str(), encoded.as_slice())?;
             }
         }
-        let owner = Actor {
-            username: "pengaju".into(),
-            name: "Nadia Putri".into(),
-            role: Role::Requester,
-        };
-        let reviewer = Actor {
-            username: "peninjau".into(),
-            name: "Arif Wibowo".into(),
-            role: Role::Reviewer,
-        };
-        let due = (time::OffsetDateTime::now_utc().date() + time::Duration::days(30)).to_string();
-
-        demo_case(
-            &tx,
-            &owner,
-            demo_fields(
-                "Ringkasan kebijakan internal",
-                "Sekretariat",
-                "Asisten dokumen",
-                "Meringkas dokumen kebijakan internal untuk membantu staf mencari jawaban. Staf memeriksa sumber sebelum memakai hasilnya.",
-                DataClass::Internal,
-                Automation::Advice,
-            ),
-            vec![
-                (
-                    &owner,
-                    Action::AddEvidence {
-                        control: Control::DataProtection,
-                        label: "Daftar dokumen yang diizinkan".into(),
-                        reference: "DEMO-DOC-014".into(),
-                    },
-                ),
-                (&owner, Action::Submit),
-                (
-                    &reviewer,
-                    Action::Approve {
-                        note: "Dokumen yang dipakai terbatas pada daftar yang ditinjau.".into(),
-                        review_on: due,
-                    },
-                ),
-            ],
-        )?;
-        demo_case(
-            &tx,
-            &owner,
-            demo_fields(
-                "Triase tiket pelanggan",
-                "Layanan Pelanggan",
-                "Asisten tiket",
-                "Mengklasifikasi keluhan dan mengusulkan jawaban. Percobaan juga menguji pengiriman tanggapan otomatis pada antrean terpilih.",
-                DataClass::Restricted,
-                Automation::ExternalAction,
-            ),
-            vec![
-                (
-                    &owner,
-                    Action::AddEvidence {
-                        control: Control::DataProtection,
-                        label: "Pemetaan aliran data pelanggan".into(),
-                        reference: "DEMO-DATA-021".into(),
-                    },
-                ),
-                (&owner, Action::Submit),
-            ],
-        )?;
-        demo_case(&tx, &owner, demo_fields(
-            "Ringkasan laporan pemasok", "Pengadaan", "Peringkas dokumen",
-            "Meringkas dokumen pemasok agar tim dapat membandingkan syarat layanan.",
-            DataClass::Internal, Automation::Advice,
-        ), vec![
-            (&owner, Action::Submit),
-            (&reviewer, Action::RequestChanges { note: "Cantumkan batas dokumen pemasok yang boleh diproses, beserta referensi pelindungan data.".into() }),
-        ])?;
-        demo_case(
-            &tx,
-            &owner,
-            demo_fields(
-                "Draf artikel pusat bantuan",
-                "Komunikasi",
-                "Asisten penulisan",
-                "Menyusun draf dari sumber publik untuk diedit oleh staf komunikasi sebelum diterbitkan.",
-                DataClass::Public,
-                Automation::Advice,
-            ),
-            vec![],
-        )?;
+        for entry in fixtures::seeded(OffsetDateTime::now_utc())? {
+            ensure!(next_id(&tx)? == entry.case.id, "Unexpected demo case ID");
+            for event in entry.audit {
+                save_case(&tx, &entry.case, &event)?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
-}
-
-fn demo_fields(
-    title: &str,
-    department: &str,
-    system: &str,
-    purpose: &str,
-    data_class: DataClass,
-    automation: Automation,
-) -> RequestFields {
-    RequestFields {
-        title: title.into(),
-        department: department.into(),
-        system: system.into(),
-        purpose: purpose.into(),
-        data_class,
-        automation,
-    }
-}
-
-fn demo_case(
-    tx: &WriteTransaction,
-    owner: &Actor,
-    fields: RequestFields,
-    actions: Vec<(&Actor, Action)>,
-) -> Result<()> {
-    let (mut case, event) = Case::create(next_id(tx)?, owner, fields)?;
-    save_case(tx, &case, &event)?;
-    for (actor, action) in actions {
-        let event = case.apply(actor, case.revision, action)?;
-        save_case(tx, &case, &event)?;
-    }
-    Ok(())
 }
 
 fn next_id(tx: &WriteTransaction) -> Result<u64> {

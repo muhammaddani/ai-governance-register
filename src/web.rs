@@ -8,15 +8,15 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     auth::{SESSION_AGE, Sessions},
-    model::{
-        Action, Actor, AuditEvent, Case, Control, DomainError, Permissions, RequestFields, Risk,
-    },
     store::Store,
+};
+use ai_governance_register::model::{
+    Action, Actor, AuditBundle, CaseView, DetailView, DomainError, RegisterView, RequestFields,
 };
 
 const COOKIE: &str = "registry_session";
@@ -209,32 +209,6 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respons
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 
-#[derive(Serialize)]
-struct CaseView {
-    #[serde(flatten)]
-    case: Case,
-    risk: Risk,
-    missing_controls: Vec<Control>,
-    permissions: Permissions,
-}
-
-impl CaseView {
-    fn new(case: Case, user: &Actor) -> Self {
-        Self {
-            risk: case.fields.risk(),
-            missing_controls: case.missing_controls(),
-            permissions: case.permissions(user),
-            case,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct RegisterView {
-    today: String,
-    cases: Vec<CaseView>,
-}
-
 async fn cases(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<RegisterView>> {
     let user = actor(&app, &headers)?;
     let cases = app
@@ -247,12 +221,6 @@ async fn cases(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Reg
         today: time::OffsetDateTime::now_utc().date().to_string(),
         cases,
     }))
-}
-
-#[derive(Serialize)]
-struct DetailView {
-    case: CaseView,
-    audit: Vec<AuditEvent>,
 }
 
 async fn detail(
@@ -308,7 +276,6 @@ async fn export(
     let user = actor(&app, &headers)?;
     let (case, audit) = app.store.detail(id, &user)?;
     let download = format!("attachment; filename=\"ai-register-{id}.json\"");
-    let payload =
-        json!({"schema_version": 1, "risk": case.fields.risk(), "case": case, "audit": audit});
+    let payload = AuditBundle::new(case, audit);
     Ok(([(header::CONTENT_DISPOSITION, download)], Json(payload)).into_response())
 }

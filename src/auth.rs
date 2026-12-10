@@ -9,7 +9,7 @@ use anyhow::{Result, anyhow, ensure};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Actor, Role};
+use ai_governance_register::model::{Actor, Role};
 
 pub const SESSION_AGE: Duration = Duration::from_secs(8 * 60 * 60);
 
