@@ -62,7 +62,10 @@
             <h1>Register penggunaan AI</h1>
             <p>Pantau pengajuan, risiko, dan keputusan penggunaan AI di organisasi.</p>
           </div>
-          <button id="new-case" class="button primary" type="button" hidden>Pengajuan baru</button>
+          <div class="button-row">
+            <button id="new-case" class="button primary" type="button" hidden>Pengajuan baru</button>
+            <button id="open-audit" class="button primary" type="button" hidden>Verifikasi audit</button>
+          </div>
         </section>
         <section class="metrics" aria-label="Ringkasan register">
           <button type="button" data-view="all" class="metric"><span>Semua pengajuan</span><strong id="metric-all">0</strong></button>
@@ -116,6 +119,16 @@
       </div>
       <p id="editor-error" class="form-error" role="alert" hidden></p>
       <div class="button-row"><button type="submit" class="button primary">Simpan draf</button></div>
+    </form>
+  </dialog>
+  <dialog id="audit-dialog" class="editor-dialog" aria-labelledby="audit-title">
+    <div class="dialog-top"><h2 id="audit-title">Verifikasi paket audit</h2><button id="close-audit" class="button small" type="button">Tutup</button></div>
+    <form id="audit-form" class="stack dialog-form">
+      <p>Register membaca ulang setiap revisi dan mencocokkannya dengan status, risiko, dan rincian pengajuan akhir.</p>
+      <label>Paket audit JSON<input name="audit" type="file" accept=".json,application/json" required></label>
+      <p id="audit-error" class="form-error" role="alert" hidden></p>
+      <output id="audit-result" class="audit-result" aria-live="polite" hidden></output>
+      <div class="button-row"><button type="submit" class="button primary">Periksa berkas</button></div>
     </form>
   </dialog>
   <div id="notice" class="notice" role="status" hidden></div>

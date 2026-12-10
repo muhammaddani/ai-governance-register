@@ -35,7 +35,7 @@ pub enum Role {
     Auditor,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Actor {
     pub username: String,
     pub name: String,
@@ -84,7 +84,7 @@ pub enum Control {
     Evaluation,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequestFields {
     pub title: String,
@@ -141,14 +141,14 @@ impl RequestFields {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Evidence {
     pub control: Control,
     pub label: String,
     pub reference: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Case {
     pub id: u64,
     pub revision: u64,
@@ -171,6 +171,10 @@ pub enum Action {
         label: String,
         reference: String,
     },
+    WithdrawEvidence {
+        index: usize,
+        note: String,
+    },
     Submit,
     RequestChanges {
         note: String,
@@ -190,7 +194,7 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AuditEvent {
     pub revision: u64,
     pub at: String,
@@ -201,6 +205,8 @@ pub struct AuditEvent {
     pub note: Option<String>,
     pub fields: Option<RequestFields>,
     pub evidence: Option<Evidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_index: Option<usize>,
     pub review_on: Option<String>,
 }
 
@@ -285,6 +291,7 @@ impl Case {
         let previous = self.status;
         let mut fields = None;
         let mut evidence = None;
+        let mut evidence_index = None;
 
         let (action_name, note) = match action {
             Action::Edit {
@@ -330,6 +337,17 @@ impl Case {
                 self.evidence.push(item.clone());
                 evidence = Some(item);
                 ("evidence_added", None)
+            }
+            Action::WithdrawEvidence { index, note } if permissions.edit => {
+                let note = decision_note(note)?;
+                if index >= self.evidence.len() {
+                    return Err(
+                        DomainError::Invalid("Bukti yang akan ditarik tidak ditemukan.").into(),
+                    );
+                }
+                evidence = Some(self.evidence.remove(index));
+                evidence_index = Some(index);
+                ("evidence_withdrawn", Some(note))
             }
             Action::Submit if permissions.submit => {
                 self.status = Status::InReview;
@@ -387,6 +405,7 @@ impl Case {
         let mut event = self.event(actor, action_name, Some(previous), note);
         event.fields = fields;
         event.evidence = evidence;
+        event.evidence_index = evidence_index;
         Ok(event)
     }
 
@@ -407,6 +426,7 @@ impl Case {
             note,
             fields: None,
             evidence: None,
+            evidence_index: None,
             review_on: self.review_on.clone(),
         }
     }

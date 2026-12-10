@@ -111,6 +111,9 @@ def run_workflow(endpoint):
     case = reviewer.action(case, {"type": "request_changes", "note": "Lengkapi seluruh bukti kontrol."})
     assert case["status"] == "changes_requested"
 
+    case = owner.action(case, {"type": "add_evidence", "control": "data_protection", "label": "Rujukan salah", "reference": "QA-WITHDRAWN"})
+    case = owner.action(case, {"type": "withdraw_evidence", "index": 0, "note": "Versi dokumen sudah usang."})
+    assert not case["evidence"] and len(case["missing_controls"]) == 3
     for kind in ("data_protection", "human_oversight", "evaluation"):
         case = owner.action(case, {"type": "add_evidence", "control": kind, "label": f"Bukti {kind}", "reference": f"QA-{kind}"})
     assert not case["missing_controls"]
@@ -119,13 +122,21 @@ def run_workflow(endpoint):
     owner.action(old_revision, {"type": "submit"}, expected=409)
     auditor.action(case, approve, expected=403)
     case = reviewer.action(case, approve)
-    assert case["status"] == "approved" and case["review_on"] == review_date and case["revision"] == 10
+    assert case["status"] == "approved" and case["review_on"] == review_date and case["revision"] == 12
     path = f"/api/cases/{case['id']}"
     exported = auditor.request(path + "/export")
     assert exported["schema_version"] == 1
-    assert [event["revision"] for event in exported["audit"]] == list(range(1, 11))
+    assert [event["revision"] for event in exported["audit"]] == list(range(1, 13))
     assert exported["audit"][2]["action"] == "updated" and exported["audit"][2]["note"]
+    withdrawn = next(event for event in exported["audit"] if event["action"] == "evidence_withdrawn")
+    assert withdrawn["evidence"]["reference"] == "QA-WITHDRAWN" and withdrawn["note"]
     assert exported["audit"][-1]["actor"]["role"] == "reviewer"
+    verify = "/api/audit/verify"
+    assert auditor.request(verify, method="POST", body=exported)["revisions_checked"] == 12
+    owner.request(verify, method="POST", body=exported, expected=403)
+    corrupt = json.loads(json.dumps(exported))
+    corrupt["audit"][-1]["actor"]["role"] = "auditor"
+    auditor.request(verify, method="POST", body=corrupt, expected=422)
     owner.request("/api/session", method="DELETE", expected=204)
     owner.request("/api/cases", expected=401)
     return path, exported
@@ -140,6 +151,14 @@ def main():
         storage = Path(temporary) / "qa.redb"
         with server(binary, storage) as endpoint:
             path, original = run_workflow(endpoint)
+        export_file = Path(temporary) / "audit.json"
+        export_file.write_text(json.dumps(original), encoding="utf-8")
+        verified = subprocess.run([str(binary), "verify-audit", str(export_file)], check=True, capture_output=True, text=True)
+        assert json.loads(verified.stdout)["revisions_checked"] == len(original["audit"])
+        tampered = {**original, "case": {**original["case"], "status": "retired"}}
+        export_file.write_text(json.dumps(tampered), encoding="utf-8")
+        rejected = subprocess.run([str(binary), "verify-audit", str(export_file)], capture_output=True, text=True)
+        assert rejected.returncode != 0
         with server(binary, storage) as endpoint:
             auditor = Client(endpoint)
             auditor.login("auditor")

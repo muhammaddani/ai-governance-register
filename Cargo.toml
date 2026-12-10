@@ -1,11 +1,8 @@
 [package]
 name = "ai-governance-register"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A local information system for reviewing and tracking organizational AI use"
-
-[lib]
-crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 anyhow = "1"

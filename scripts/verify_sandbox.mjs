@@ -31,6 +31,9 @@ const approval = { type: "approve", note: "Kontrol telah ditinjau.", review_on: 
 assert.throws(() => update(first, item, approval), { status: 400 });
 item = update(first, item, { type: "request_changes", note: "Lengkapi bukti untuk ketiga kontrol." });
 login(first, "pengaju");
+item = update(first, item, { type: "add_evidence", control: "data_protection", label: "Versi usang", reference: "DEMO-OLD" });
+item = update(first, item, { type: "withdraw_evidence", index: 0, note: "Rujukan telah diperbarui." });
+assert.equal(item.evidence.length, 0);
 for (const control of ["data_protection", "human_oversight", "evaluation"]) {
   item = update(first, item, { type: "add_evidence", control, label: `Bukti ${control}`, reference: "DEMO-QA" });
 }
@@ -45,6 +48,13 @@ assert.throws(() => update(first, item, { type: "reopen", note: "Coba buka kemba
 const auditPath = `${cases}/${item.id}/export`;
 const exported = first.request(auditPath);
 assert.equal(exported.audit.at(-1).action, "approved");
+const verify = (bundle) => first.request("/api/audit/verify", { method: "POST", body: bundle });
+assert.equal(verify(exported).revisions_checked, item.revision);
+assert.equal(exported.audit.find((event) => event.action === "evidence_withdrawn").evidence.reference, "DEMO-OLD");
+const changedRisk = { ...exported, risk: "low" };
+assert.throws(() => verify(changedRisk), { status: 422 });
+const removedRevision = { ...exported, audit: exported.audit.filter((event) => event.revision !== 3) };
+assert.throws(() => verify(removedRevision), { status: 422 });
 const reopenedTab = sandboxClient(new WebAssembly.Instance(wasm).exports, storage);
 assert.deepEqual(reopenedTab.request(auditPath), exported);
 login(isolated, "auditor");

@@ -113,7 +113,9 @@ dialog::backdrop { background: rgb(14 22 43 / 56%); }
 .list { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; }
 .list li { border: 1px solid var(--rule); border-radius: .5rem; padding: .65rem .8rem; overflow-wrap: anywhere; }
 .list p { color: var(--muted); font-size: .9rem; }
+.evidence-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 .detail-body form { margin-top: .75rem; }
+.audit-result { display: block; background: #def3e8; color: #19593e; border-radius: .5rem; padding: .7rem .85rem; }
 .notice { position: fixed; bottom: 1rem; right: 1rem; z-index: 2; max-width: calc(100vw - 2rem); background: var(--nav); color: white; padding: .8rem 1rem; border-radius: .45rem; }
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: 12.5rem minmax(0, 1fr); }

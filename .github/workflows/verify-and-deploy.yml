@@ -25,7 +25,7 @@ jobs:
       - name: Build and test browser demo
         run: |
           cargo +stable clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
-          cargo +stable build --locked --release --lib --target wasm32-unknown-unknown
+          cargo +stable rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib
           python3 scripts/build_demo.py
           node --check web/app.js
           node scripts/verify_sandbox.mjs

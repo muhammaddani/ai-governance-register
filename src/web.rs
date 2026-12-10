@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
+    body::to_bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
@@ -15,8 +16,12 @@ use crate::{
     auth::{SESSION_AGE, Sessions},
     store::Store,
 };
-use ai_governance_register::model::{
-    Action, Actor, AuditBundle, CaseView, DetailView, DomainError, RegisterView, RequestFields,
+use ai_governance_register::{
+    audit::{self, Verification},
+    model::{
+        Action, Actor, AuditBundle, CaseView, DetailView, DomainError, RegisterView, RequestFields,
+        Role,
+    },
 };
 
 const COOKIE: &str = "registry_session";
@@ -64,6 +69,7 @@ pub fn router(store: Store, demo: bool) -> Router {
         .route("/api/cases/{id}", get(detail))
         .route("/api/cases/{id}/actions", post(apply))
         .route("/api/cases/{id}/export", get(export))
+        .route("/api/audit/verify", post(verify_audit))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn(security_headers))
         .with_state(app)
@@ -278,4 +284,29 @@ async fn export(
     let download = format!("attachment; filename=\"ai-register-{id}.json\"");
     let payload = AuditBundle::new(case, audit);
     Ok(([(header::CONTENT_DISPOSITION, download)], Json(payload)).into_response())
+}
+
+async fn verify_audit(State(app): State<App>, request: Request) -> ApiResult<Json<Verification>> {
+    check_mutation(request.headers())?;
+    let user = actor(&app, request.headers())?;
+    if user.role != Role::Auditor {
+        return Err(anyhow::Error::from(DomainError::Forbidden).into());
+    }
+    let bytes = to_bytes(request.into_body(), 5 * 1024 * 1024)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Berkas audit melebihi batas 5 MiB atau tidak dapat dibaca.".into(),
+            )
+        })?;
+    let bundle: AuditBundle = serde_json::from_slice(&bytes).map_err(|_| {
+        ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Format paket audit JSON tidak valid.".into(),
+        )
+    })?;
+    let report = audit::verify(&bundle)
+        .map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{error:#}")))?;
+    Ok(Json(report))
 }

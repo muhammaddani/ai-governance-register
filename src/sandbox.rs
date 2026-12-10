@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
+    audit,
     fixtures::{self, Fixture},
     model::{
         Action, Actor, AuditBundle, Case, CaseView, DetailView, DomainError, RegisterView,
@@ -106,6 +107,9 @@ enum Operation {
     Export {
         id: u64,
     },
+    VerifyAudit {
+        bundle: Box<AuditBundle>,
+    },
 }
 
 impl Call {
@@ -187,6 +191,15 @@ impl Sandbox {
                     .find(|entry| entry.case.id == id && entry.case.visible_to(actor))
                     .ok_or(DomainError::NotFound)?;
                 json!(AuditBundle::new(entry.case.clone(), entry.audit.clone()))
+            }
+            Operation::VerifyAudit { bundle } => {
+                if actor.role != crate::model::Role::Auditor {
+                    return Err(DomainError::Forbidden.into());
+                }
+                match audit::verify(&bundle) {
+                    Ok(report) => json!(report),
+                    Err(error) => return Ok(json!({"status": 422, "error": format!("{error:#}")})),
+                }
             }
             Operation::Create { fields } => {
                 if self.records.len() >= 24 {

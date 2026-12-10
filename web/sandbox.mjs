@@ -35,6 +35,7 @@ export function sandboxClient(wasm, storage) {
 
   function request(path, { method = "GET", body } = {}) {
     if (path === "/api/config" && method === "GET") return { demo: true };
+    if (path === "/api/audit/verify" && method === "POST") return call("verify_audit", { bundle: body });
     if (path === "/api/session") {
       if (method === "GET") return call("session");
       if (method === "POST") return call("select", { username: body.username });
