@@ -1,0 +1,157 @@
+"""Exercise the HTTP workflow and confirm that the register survives a restart."""
+
+import argparse
+import contextlib
+import datetime as dt
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+
+
+@contextlib.contextmanager
+def server(binary, data_path):
+    process = subprocess.Popen(
+        [str(binary), "demo"],
+        env={**os.environ, "AI_REGISTER_DB": str(data_path), "AI_REGISTER_PORT": "0"},
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    messages = queue.Queue()
+    threading.Thread(target=lambda: messages.put(process.stdout.readline()), daemon=True).start()
+    try:
+        ready = messages.get(timeout=20).strip()
+        if not ready.startswith("Local: http://127.0.0.1:"):
+            raise RuntimeError(f"Unexpected startup response: {ready!r}")
+        yield ready.removeprefix("Local: ")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        process.stdout.close()
+
+
+class Client:
+    def __init__(self, base):
+        self.base = base
+        self.open = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def request(self, path, *, method="GET", body=None, expected=200, intent=True):
+        headers = {}
+        if intent and method != "GET":
+            headers["X-Registry-Intent"] = "write"
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            response = self.open.open(request, timeout=12)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            payload = response.read()
+            assert response.status == expected, (method, path, response.status, expected, payload)
+            return json.loads(payload) if payload else None
+
+    def login(self, name):
+        return self.request("/api/session", method="POST", body={"username": name, "password": f"demo-{name}-2026"})
+
+    def action(self, case, command, expected=200):
+        return self.request(
+            f"/api/cases/{case['id']}/actions",
+            method="POST",
+            body={"revision": case["revision"], "command": command},
+            expected=expected,
+        )
+
+
+def run_workflow(endpoint):
+    owner, reviewer, auditor = (Client(endpoint) for _ in range(3))
+    owner.request("/api/cases", expected=401)
+    owner.request("/api/session", method="POST", intent=False, body={"username": "pengaju", "password": "demo-pengaju-2026"}, expected=403)
+    assert owner.login("pengaju")["role"] == "requester"
+    assert reviewer.login("peninjau")["role"] == "reviewer"
+    assert auditor.login("auditor")["role"] == "auditor"
+
+    fields = {
+        "title": "Uji register dokumen pelanggan",
+        "department": "Operasi",
+        "system": "Asisten internal",
+        "purpose": "Menyusun ringkasan untuk diverifikasi staf.",
+        "data_class": "restricted",
+        "automation": "advice",
+    }
+    auditor.request("/api/cases", method="POST", body=fields, expected=403)
+    reviewer.request("/api/cases", method="POST", body=fields, expected=403)
+    case = owner.request("/api/cases", method="POST", body=fields, expected=201)
+    assert case["risk"] == "high" and case["status"] == "draft" and case["revision"] == 1
+    assert len(case["missing_controls"]) == 3
+
+    case = owner.action(case, {"type": "add_evidence", "control": "data_protection", "label": "Bukti awal", "reference": "QA-INITIAL"})
+    case = owner.action(case, {"type": "edit", "fields": {**fields, "purpose": "Merangkum dokumen untuk tim verifikasi."}})
+    assert not case["evidence"] and len(case["missing_controls"]) == 3
+    case = owner.action(case, {"type": "submit"})
+    review_date = (dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=90)).isoformat()
+    approve = {"type": "approve", "note": "Kontrol sudah ditinjau.", "review_on": review_date}
+    owner.action(case, approve, expected=403)
+    reviewer.action(case, approve, expected=400)
+    case = reviewer.action(case, {"type": "request_changes", "note": "Lengkapi seluruh bukti kontrol."})
+    assert case["status"] == "changes_requested"
+
+    for kind in ("data_protection", "human_oversight", "evaluation"):
+        case = owner.action(case, {"type": "add_evidence", "control": kind, "label": f"Bukti {kind}", "reference": f"QA-{kind}"})
+    assert not case["missing_controls"]
+    old_revision = case
+    case = owner.action(case, {"type": "submit"})
+    owner.action(old_revision, {"type": "submit"}, expected=409)
+    auditor.action(case, approve, expected=403)
+    case = reviewer.action(case, approve)
+    assert case["status"] == "approved" and case["review_on"] == review_date and case["revision"] == 10
+    path = f"/api/cases/{case['id']}"
+    exported = auditor.request(path + "/export")
+    assert exported["schema_version"] == 1
+    assert [event["revision"] for event in exported["audit"]] == list(range(1, 11))
+    assert exported["audit"][2]["action"] == "updated" and exported["audit"][2]["note"]
+    assert exported["audit"][-1]["actor"]["role"] == "reviewer"
+    owner.request("/api/session", method="DELETE", expected=204)
+    owner.request("/api/cases", expected=401)
+    return path, exported
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="ai-register-qa-") as temporary:
+        storage = Path(temporary) / "qa.redb"
+        with server(binary, storage) as endpoint:
+            path, original = run_workflow(endpoint)
+        with server(binary, storage) as endpoint:
+            auditor = Client(endpoint)
+            auditor.login("auditor")
+            assert auditor.request(path + "/export") == original
+            reviewer = Client(endpoint)
+            reviewer.login("peninjau")
+            item = reviewer.request(path)["case"]
+            updated = reviewer.action(item, {"type": "reopen", "note": "Mulai peninjauan berkala."})
+            assert updated["status"] == "in_review" and updated["review_on"] is None
+    print("HTTP workflow passed: access roles, mandatory evidence, stale edits, audit export, durable restart, and re-review.")
+
+
+if __name__ == "__main__":
+    main()
+

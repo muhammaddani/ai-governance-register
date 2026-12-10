@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Register AI — Tata kelola penggunaan AI</title>
+  <meta name="description" content="Sistem informasi untuk mengelola pengajuan, risiko, bukti kontrol, dan tinjauan penggunaan AI.">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <main id="login" class="login-screen" hidden>
+    <section class="login-intro">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">AI</span><span>Register AI</span></div>
+      <h1>Penggunaan AI dengan keputusan yang jelas.</h1>
+      <p>Ajukan penggunaan AI, tinjau risikonya, dan simpan bukti serta persetujuan dalam satu register organisasi.</p>
+    </section>
+    <section class="login-panel" aria-labelledby="login-title">
+      <h2 id="login-title">Masuk ke register</h2>
+      <form id="login-form" class="stack">
+        <label>Nama pengguna<input name="username" required autocomplete="username" maxlength="48"></label>
+        <label>Kata sandi<input name="password" required type="password" autocomplete="current-password" maxlength="256"></label>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button class="button primary" type="submit">Masuk</button>
+      </form>
+      <div id="demo-options" class="demo-options" hidden>
+        <p>Masuk dengan akun demo</p>
+        <div class="button-row">
+          <button type="button" class="button small" data-demo="pengaju">Pengaju</button>
+          <button type="button" class="button small" data-demo="peninjau">Peninjau</button>
+          <button type="button" class="button small" data-demo="auditor">Auditor</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">AI</span><span>Register AI<small>Tata kelola organisasi</small></span></div>
+      <nav class="primary-nav" aria-label="Penyaringan register">
+        <button type="button" data-view="all" aria-current="page"><span aria-hidden="true">▤</span>Semua pengajuan</button>
+        <button type="button" data-view="in_review"><span aria-hidden="true">◷</span>Dalam peninjauan</button>
+        <button type="button" data-view="approved"><span aria-hidden="true">✓</span>Disetujui</button>
+      </nav>
+      <div class="account">
+        <span id="initials" class="avatar" aria-hidden="true"></span>
+        <div><strong id="account-name"></strong><small id="account-role"></small></div>
+        <button id="logout" type="button" class="button small">Keluar</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topline">
+        <span>Inventaris dan peninjauan</span>
+        <span id="demo-badge" class="badge neutral" hidden>Data demo</span>
+      </header>
+      <div class="workspace-content">
+        <section class="page-header">
+          <div>
+            <h1>Register penggunaan AI</h1>
+            <p>Pantau pengajuan, risiko, dan keputusan penggunaan AI di organisasi.</p>
+          </div>
+          <button id="new-case" class="button primary" type="button" hidden>Pengajuan baru</button>
+        </section>
+        <section class="metrics" aria-label="Ringkasan register">
+          <button type="button" data-view="all" class="metric"><span>Semua pengajuan</span><strong id="metric-all">0</strong></button>
+          <button type="button" data-view="in_review" class="metric"><span>Dalam peninjauan</span><strong id="metric-queue">0</strong></button>
+          <button type="button" data-view="approved" class="metric"><span>Disetujui</span><strong id="metric-approved">0</strong></button>
+          <button type="button" data-view="overdue" class="metric"><span>Tinjau ulang jatuh tempo</span><strong id="metric-due">0</strong></button>
+        </section>
+        <section class="panel" aria-labelledby="register-title">
+          <div class="panel-toolbar">
+            <h2 id="register-title">Semua pengajuan</h2>
+            <label class="search"><span class="sr-only">Cari pengajuan</span><input id="search" type="search" placeholder="Cari pengajuan, unit, atau alat AI"></label>
+          </div>
+          <p id="app-error" class="form-error" role="alert" hidden></p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th scope="col">Pengajuan</th><th scope="col">Penanggung jawab</th><th scope="col">Risiko</th><th scope="col">Status</th><th scope="col">Tinjau ulang</th></tr></thead>
+              <tbody id="case-rows"></tbody>
+            </table>
+          </div>
+          <p id="empty" class="empty" hidden></p>
+          <div id="result-count" class="panel-footer" aria-live="polite"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="detail" class="detail-dialog" aria-labelledby="detail-title">
+    <div class="dialog-top">
+      <div><p id="detail-ref" class="meta"></p><h2 id="detail-title"></h2></div>
+      <button id="close-detail" class="button small" type="button">Tutup</button>
+    </div>
+    <div id="detail-body" class="detail-body"></div>
+  </dialog>
+
+  <dialog id="editor" class="editor-dialog" aria-labelledby="editor-title">
+    <div class="dialog-top"><h2 id="editor-title">Pengajuan baru</h2><button id="close-editor" class="button small" type="button">Tutup</button></div>
+    <form id="editor-form" class="stack dialog-form">
+      <label>Nama pengajuan<input name="title" maxlength="100" required></label>
+      <div class="form-grid">
+        <label>Unit kerja<input name="department" maxlength="70" required></label>
+        <label>Alat atau sistem AI<input name="system" maxlength="100" required></label>
+      </div>
+      <label>Tujuan penggunaan<textarea name="purpose" rows="4" maxlength="1600" required></textarea></label>
+      <div class="form-grid">
+        <label>Kelas data
+          <select name="data_class"><option value="public">Publik</option><option value="internal">Internal</option><option value="restricted">Terbatas</option></select>
+        </label>
+        <label>Tingkat otonomi
+          <select name="automation"><option value="advice">Memberi saran</option><option value="external_action">Melakukan tindakan eksternal</option></select>
+        </label>
+      </div>
+      <p id="editor-error" class="form-error" role="alert" hidden></p>
+      <div class="button-row"><button type="submit" class="button primary">Simpan draf</button></div>
+    </form>
+  </dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+</body>
+</html>

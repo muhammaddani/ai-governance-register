@@ -1,0 +1,314 @@
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    auth::{SESSION_AGE, Sessions},
+    model::{
+        Action, Actor, AuditEvent, Case, Control, DomainError, Permissions, RequestFields, Risk,
+    },
+    store::Store,
+};
+
+const COOKIE: &str = "registry_session";
+
+#[derive(Clone)]
+struct App {
+    store: Arc<Store>,
+    sessions: Arc<Sessions>,
+    demo: bool,
+}
+
+pub fn router(store: Store, demo: bool) -> Router {
+    let app = App {
+        store: Arc::new(store),
+        sessions: Arc::new(Sessions::default()),
+        demo,
+    };
+    Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
+            "/assets/styles.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../web/styles.css"),
+                )
+            }),
+        )
+        .route(
+            "/assets/app.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route("/health", get(|| async { Json(json!({"status":"ready"})) }))
+        .route("/api/config", get(config))
+        .route("/api/session", get(session).post(login).delete(logout))
+        .route("/api/cases", get(cases).post(create_case))
+        .route("/api/cases/{id}", get(detail))
+        .route("/api/cases/{id}/actions", post(apply))
+        .route("/api/cases/{id}/export", get(export))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(middleware::from_fn(security_headers))
+        .with_state(app)
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+    );
+    response
+}
+
+#[derive(Debug)]
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        if let Some(domain) = error.downcast_ref::<DomainError>() {
+            let status = match domain {
+                DomainError::Invalid(_) => StatusCode::BAD_REQUEST,
+                DomainError::Forbidden => StatusCode::FORBIDDEN,
+                DomainError::NotFound => StatusCode::NOT_FOUND,
+                DomainError::Conflict(_) => StatusCode::CONFLICT,
+            };
+            return Self(status, domain.to_string());
+        }
+        eprintln!("registry: {error:#}");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Register belum bisa memproses permintaan.".into(),
+        )
+    }
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .filter_map(|item| item.trim().split_once('='))
+        .find_map(|(name, value)| (name == COOKIE && value.len() == 64).then_some(value))
+}
+
+fn actor(app: &App, headers: &HeaderMap) -> ApiResult<Actor> {
+    cookie(headers)
+        .and_then(|token| app.sessions.actor(token))
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Masuk untuk membuka register.".into(),
+            )
+        })
+}
+
+fn check_mutation(headers: &HeaderMap) -> ApiResult<()> {
+    if headers
+        .get("x-registry-intent")
+        .and_then(|value| value.to_str().ok())
+        == Some("write")
+    {
+        return Ok(());
+    }
+    Err(ApiError(
+        StatusCode::FORBIDDEN,
+        "Permintaan perubahan harus berasal dari register.".into(),
+    ))
+}
+
+async fn config(State(app): State<App>) -> Json<serde_json::Value> {
+    Json(json!({"demo": app.demo}))
+}
+
+async fn session(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Actor>> {
+    Ok(Json(actor(&app, &headers)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Credentials {
+    username: String,
+    password: String,
+}
+
+async fn login(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(credentials): Json<Credentials>,
+) -> ApiResult<Response> {
+    check_mutation(&headers)?;
+    let store = Arc::clone(&app.store);
+    let authenticated = if credentials.username.len() > 48 || credentials.password.len() > 256 {
+        None
+    } else {
+        tokio::task::spawn_blocking(move || {
+            store.user(credentials.username.trim()).map(|user| {
+                user.and_then(|user| user.accepts(&credentials.password).then_some(user.actor))
+            })
+        })
+        .await
+        .map_err(anyhow::Error::from)??
+    };
+    let authenticated = authenticated.ok_or_else(|| {
+        ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Nama pengguna atau kata sandi salah.".into(),
+        )
+    })?;
+
+    let token = app.sessions.issue(authenticated.clone())?;
+    if let Some(previous) = cookie(&headers) {
+        app.sessions.revoke(previous);
+    }
+    let cookie_header = format!(
+        "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
+        SESSION_AGE.as_secs()
+    );
+    Ok(([(header::SET_COOKIE, cookie_header)], Json(authenticated)).into_response())
+}
+
+async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult<Response> {
+    check_mutation(&headers)?;
+    if let Some(token) = cookie(&headers) {
+        app.sessions.revoke(token);
+    }
+    let clear = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+}
+
+#[derive(Serialize)]
+struct CaseView {
+    #[serde(flatten)]
+    case: Case,
+    risk: Risk,
+    missing_controls: Vec<Control>,
+    permissions: Permissions,
+}
+
+impl CaseView {
+    fn new(case: Case, user: &Actor) -> Self {
+        Self {
+            risk: case.fields.risk(),
+            missing_controls: case.missing_controls(),
+            permissions: case.permissions(user),
+            case,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RegisterView {
+    today: String,
+    cases: Vec<CaseView>,
+}
+
+async fn cases(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<RegisterView>> {
+    let user = actor(&app, &headers)?;
+    let cases = app
+        .store
+        .cases(&user)?
+        .into_iter()
+        .map(|case| CaseView::new(case, &user))
+        .collect();
+    Ok(Json(RegisterView {
+        today: time::OffsetDateTime::now_utc().date().to_string(),
+        cases,
+    }))
+}
+
+#[derive(Serialize)]
+struct DetailView {
+    case: CaseView,
+    audit: Vec<AuditEvent>,
+}
+
+async fn detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> ApiResult<Json<DetailView>> {
+    let user = actor(&app, &headers)?;
+    let (case, audit) = app.store.detail(id, &user)?;
+    Ok(Json(DetailView {
+        case: CaseView::new(case, &user),
+        audit,
+    }))
+}
+
+async fn create_case(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(fields): Json<RequestFields>,
+) -> ApiResult<(StatusCode, Json<CaseView>)> {
+    check_mutation(&headers)?;
+    let user = actor(&app, &headers)?;
+    let case = app.store.create_case(&user, fields)?;
+    Ok((StatusCode::CREATED, Json(CaseView::new(case, &user))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Update {
+    revision: u64,
+    command: Action,
+}
+
+async fn apply(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Json(update): Json<Update>,
+) -> ApiResult<Json<CaseView>> {
+    check_mutation(&headers)?;
+    let user = actor(&app, &headers)?;
+    let case = app
+        .store
+        .apply(&user, id, update.revision, update.command)?;
+    Ok(Json(CaseView::new(case, &user)))
+}
+
+async fn export(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> ApiResult<Response> {
+    let user = actor(&app, &headers)?;
+    let (case, audit) = app.store.detail(id, &user)?;
+    let download = format!("attachment; filename=\"ai-register-{id}.json\"");
+    let payload =
+        json!({"schema_version": 1, "risk": case.fields.risk(), "case": case, "audit": audit});
+    Ok(([(header::CONTENT_DISPOSITION, download)], Json(payload)).into_response())
+}

@@ -1,0 +1,426 @@
+use std::{error::Error, fmt};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use time::{
+    Date, OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description,
+};
+
+#[derive(Debug)]
+pub enum DomainError {
+    Invalid(&'static str),
+    Forbidden,
+    NotFound,
+    Conflict(&'static str),
+}
+
+impl fmt::Display for DomainError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::Invalid(message) | Self::Conflict(message) => message,
+            Self::Forbidden => "Peran ini tidak dapat melakukan tindakan tersebut.",
+            Self::NotFound => "Pengajuan tidak ditemukan.",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl Error for DomainError {}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Requester,
+    Reviewer,
+    Auditor,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Actor {
+    pub username: String,
+    pub name: String,
+    pub role: Role,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Draft,
+    InReview,
+    ChangesRequested,
+    Approved,
+    Rejected,
+    Retired,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataClass {
+    Public,
+    Internal,
+    Restricted,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Automation {
+    Advice,
+    ExternalAction,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    DataProtection,
+    HumanOversight,
+    Evaluation,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestFields {
+    pub title: String,
+    pub department: String,
+    pub system: String,
+    pub purpose: String,
+    pub data_class: DataClass,
+    pub automation: Automation,
+}
+
+impl RequestFields {
+    fn validate(&mut self) -> Result<()> {
+        clean(
+            &mut self.title,
+            100,
+            "Nama pengajuan harus diisi, maksimal 100 karakter.",
+        )?;
+        clean(
+            &mut self.department,
+            70,
+            "Nama unit harus diisi, maksimal 70 karakter.",
+        )?;
+        clean(
+            &mut self.system,
+            100,
+            "Nama alat AI harus diisi, maksimal 100 karakter.",
+        )?;
+        clean(
+            &mut self.purpose,
+            1600,
+            "Tujuan penggunaan harus diisi, maksimal 1.600 karakter.",
+        )?;
+        Ok(())
+    }
+
+    pub fn risk(&self) -> Risk {
+        match (self.data_class, self.automation) {
+            (DataClass::Restricted, _) | (_, Automation::ExternalAction) => Risk::High,
+            (DataClass::Internal, _) => Risk::Medium,
+            (DataClass::Public, _) => Risk::Low,
+        }
+    }
+
+    pub fn required_controls(&self) -> Vec<Control> {
+        match self.risk() {
+            Risk::Low => Vec::new(),
+            Risk::Medium => vec![Control::DataProtection],
+            Risk::High => vec![
+                Control::DataProtection,
+                Control::HumanOversight,
+                Control::Evaluation,
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Evidence {
+    pub control: Control,
+    pub label: String,
+    pub reference: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Case {
+    pub id: u64,
+    pub revision: u64,
+    pub owner: Actor,
+    pub status: Status,
+    pub fields: RequestFields,
+    pub evidence: Vec<Evidence>,
+    pub review_on: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Edit {
+        fields: RequestFields,
+    },
+    AddEvidence {
+        control: Control,
+        label: String,
+        reference: String,
+    },
+    Submit,
+    RequestChanges {
+        note: String,
+    },
+    Approve {
+        note: String,
+        review_on: String,
+    },
+    Reject {
+        note: String,
+    },
+    Reopen {
+        note: String,
+    },
+    Retire {
+        note: String,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AuditEvent {
+    pub revision: u64,
+    pub at: String,
+    pub actor: Actor,
+    pub action: String,
+    pub previous_status: Option<Status>,
+    pub status: Status,
+    pub note: Option<String>,
+    pub fields: Option<RequestFields>,
+    pub evidence: Option<Evidence>,
+    pub review_on: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Permissions {
+    pub edit: bool,
+    pub submit: bool,
+    pub decide: bool,
+    pub reopen: bool,
+    pub retire: bool,
+}
+
+impl Case {
+    pub fn create(id: u64, owner: &Actor, mut fields: RequestFields) -> Result<(Self, AuditEvent)> {
+        if owner.role != Role::Requester {
+            return Err(DomainError::Forbidden.into());
+        }
+        fields.validate()?;
+        let case = Self {
+            id,
+            revision: 1,
+            owner: owner.clone(),
+            status: Status::Draft,
+            fields,
+            evidence: Vec::new(),
+            review_on: None,
+            updated_at: timestamp(),
+        };
+        let mut event = case.event(owner, "created", None, None);
+        event.fields = Some(case.fields.clone());
+        Ok((case, event))
+    }
+
+    pub fn visible_to(&self, actor: &Actor) -> bool {
+        actor.role != Role::Requester || self.owner.username == actor.username
+    }
+
+    pub fn permissions(&self, actor: &Actor) -> Permissions {
+        let can_edit = actor.role == Role::Requester
+            && self.owner.username == actor.username
+            && matches!(self.status, Status::Draft | Status::ChangesRequested);
+        let approved_reviewer = actor.role == Role::Reviewer && self.status == Status::Approved;
+        Permissions {
+            edit: can_edit,
+            submit: can_edit,
+            decide: actor.role == Role::Reviewer && self.status == Status::InReview,
+            reopen: approved_reviewer,
+            retire: approved_reviewer,
+        }
+    }
+
+    pub fn missing_controls(&self) -> Vec<Control> {
+        self.fields
+            .required_controls()
+            .into_iter()
+            .filter(|control| !self.evidence.iter().any(|item| item.control == *control))
+            .collect()
+    }
+
+    pub fn apply(&mut self, actor: &Actor, revision: u64, action: Action) -> Result<AuditEvent> {
+        if !self.visible_to(actor) {
+            return Err(DomainError::NotFound.into());
+        }
+        if revision != self.revision {
+            return Err(DomainError::Conflict(
+                "Pengajuan sudah berubah. Muat ulang sebelum melanjutkan.",
+            )
+            .into());
+        }
+        let permissions = self.permissions(actor);
+        let previous = self.status;
+        let mut fields = None;
+        let mut evidence = None;
+
+        let (action_name, note) = match action {
+            Action::Edit {
+                fields: mut proposed,
+            } if permissions.edit => {
+                proposed.validate()?;
+                let mut note = None;
+                let changed_context = self.fields.data_class != proposed.data_class
+                    || self.fields.automation != proposed.automation
+                    || self.fields.system != proposed.system
+                    || self.fields.purpose != proposed.purpose;
+                if changed_context && !self.evidence.is_empty() {
+                    self.evidence.clear();
+                    note = Some("Bukti sebelumnya perlu diajukan kembali karena konteks penggunaan berubah.".into());
+                }
+                fields = Some(proposed.clone());
+                self.fields = proposed;
+                ("updated", note)
+            }
+            Action::AddEvidence {
+                control,
+                mut label,
+                mut reference,
+            } if permissions.edit => {
+                if self.evidence.len() >= 30 {
+                    return Err(DomainError::Invalid("Maksimal 30 bukti per pengajuan.").into());
+                }
+                clean(
+                    &mut label,
+                    100,
+                    "Nama bukti harus diisi, maksimal 100 karakter.",
+                )?;
+                clean(
+                    &mut reference,
+                    300,
+                    "Referensi bukti harus diisi, maksimal 300 karakter.",
+                )?;
+                let item = Evidence {
+                    control,
+                    label,
+                    reference,
+                };
+                self.evidence.push(item.clone());
+                evidence = Some(item);
+                ("evidence_added", None)
+            }
+            Action::Submit if permissions.submit => {
+                self.status = Status::InReview;
+                ("submitted", None)
+            }
+            Action::RequestChanges { note } if permissions.decide => {
+                let note = decision_note(note)?;
+                self.status = Status::ChangesRequested;
+                ("changes_requested", Some(note))
+            }
+            Action::Approve { note, review_on } if permissions.decide => {
+                let note = decision_note(note)?;
+                if !self.missing_controls().is_empty() {
+                    return Err(DomainError::Invalid(
+                        "Lengkapi bukti kontrol yang wajib sebelum menyetujui.",
+                    )
+                    .into());
+                }
+                let date = Date::parse(&review_on, format_description!("[year]-[month]-[day]"))
+                    .map_err(|_| {
+                        DomainError::Invalid("Tanggal tinjau ulang harus berformat YYYY-MM-DD.")
+                    })?;
+                if date < OffsetDateTime::now_utc().date() {
+                    return Err(
+                        DomainError::Invalid("Tanggal tinjau ulang tidak boleh lewat.").into(),
+                    );
+                }
+                self.review_on = Some(date.to_string());
+                self.status = Status::Approved;
+                ("approved", Some(note))
+            }
+            Action::Reject { note } if permissions.decide => {
+                let note = decision_note(note)?;
+                self.status = Status::Rejected;
+                self.review_on = None;
+                ("rejected", Some(note))
+            }
+            Action::Reopen { note } if permissions.reopen => {
+                let note = decision_note(note)?;
+                self.status = Status::InReview;
+                self.review_on = None;
+                ("reopened", Some(note))
+            }
+            Action::Retire { note } if permissions.retire => {
+                let note = decision_note(note)?;
+                self.status = Status::Retired;
+                self.review_on = None;
+                ("retired", Some(note))
+            }
+            _ => return Err(DomainError::Forbidden.into()),
+        };
+
+        self.revision += 1;
+        self.updated_at = timestamp();
+        let mut event = self.event(actor, action_name, Some(previous), note);
+        event.fields = fields;
+        event.evidence = evidence;
+        Ok(event)
+    }
+
+    fn event(
+        &self,
+        actor: &Actor,
+        action: &str,
+        previous_status: Option<Status>,
+        note: Option<String>,
+    ) -> AuditEvent {
+        AuditEvent {
+            revision: self.revision,
+            at: self.updated_at.clone(),
+            actor: actor.clone(),
+            action: action.to_owned(),
+            previous_status,
+            status: self.status,
+            note,
+            fields: None,
+            evidence: None,
+            review_on: self.review_on.clone(),
+        }
+    }
+}
+
+fn decision_note(mut note: String) -> Result<String> {
+    clean(
+        &mut note,
+        1000,
+        "Alasan keputusan harus diisi, maksimal 1.000 karakter.",
+    )?;
+    Ok(note)
+}
+
+fn clean(value: &mut String, limit: usize, message: &'static str) -> Result<()> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > limit {
+        return Err(DomainError::Invalid(message).into());
+    }
+    *value = trimmed.to_owned();
+    Ok(())
+}
+
+pub fn timestamp() -> String {
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .expect("valid UTC timestamp")
+}
