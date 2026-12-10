@@ -1,0 +1,24 @@
+[Unit]
+Description=Register AI
+After=network.target
+
+[Service]
+User=register-ai
+Group=register-ai
+Environment=AI_REGISTER_HOST=127.0.0.1
+Environment=AI_REGISTER_PORT=3085
+Environment=AI_REGISTER_DB=/var/lib/register-ai/register.redb
+EnvironmentFile=/etc/register-ai/server.env
+ExecStart=/usr/local/bin/register-ai serve
+StateDirectory=register-ai
+StateDirectoryMode=0750
+UMask=0027
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

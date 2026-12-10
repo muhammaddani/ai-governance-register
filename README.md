@@ -4,6 +4,8 @@ Sistem informasi untuk tim operasi, risiko, dan audit yang perlu mendata penggun
 
 [Coba demo publik](https://muhammaddani.github.io/ai-governance-register/) · [Studi kasus dengan screenshot dan arsitektur](docs/case-study/) · [Pemeriksaan dan deployment](https://github.com/muhammaddani/ai-governance-register/actions)
 
+Panduan [deployment backend v1](deploy/) mencakup HTTPS, pengelolaan akun terpisah, penyimpanan persisten, dan pengujian setelah restart.
+
 Demo menyediakan tiga tombol peran dan empat pengajuan fiktif. Gunakan **Ganti peran** untuk meneruskan pengajuan yang sama saat berpindah antara Pengaju, Peninjau, dan Auditor. Aturan risiko dan persetujuan berjalan dari modul Rust yang dikompilasi ke WebAssembly. Data demo disimpan untuk tab itu melalui `sessionStorage` dan akan kembali ke kasus awal ketika tab ditutup atau data demo diatur ulang. Gunakan mode `serve` untuk mode organisasi dengan akun terpisah dan database persisten.
 
 **English overview.** An AI governance register for risk, operations, and audit teams. Try a cross-role approval workflow, withdraw outdated evidence with a recorded reason, and replay exported audit cases to check their consistency. The browser demo and the Axum server share the same Rust rules. The interface is in Indonesian.

@@ -66,6 +66,25 @@ impl Store {
         Ok(Some(serde_json::from_slice(value.value())?))
     }
 
+    pub fn set_password(&self, username: &str, password: &str) -> Result<()> {
+        let tx = self.database.begin_write()?;
+        {
+            let mut table = tx.open_table(USERS)?;
+            let existing: User = {
+                let value = table
+                    .get(username)?
+                    .ok_or_else(|| anyhow::anyhow!("Akun tidak ditemukan."))?;
+                serde_json::from_slice(value.value())?
+            };
+            let actor = existing.actor;
+            let replacement = User::new(&actor.username, &actor.name, actor.role, password)?;
+            let encoded = serde_json::to_vec(&replacement)?;
+            table.insert(username, encoded.as_slice())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn cases(&self, actor: &Actor) -> Result<Vec<Case>> {
         let tx = self.database.begin_read()?;
         let table = tx.open_table(CASES)?;

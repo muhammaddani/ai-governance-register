@@ -47,10 +47,11 @@ def server(binary, data_path):
 class Client:
     def __init__(self, base):
         self.base = base
-        self.open = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.cookies = http.cookiejar.CookieJar()
+        self.open = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
 
-    def request(self, path, *, method="GET", body=None, expected=200, intent=True):
-        headers = {}
+    def request(self, path, *, method="GET", body=None, expected=200, intent=True, headers=None):
+        headers = dict(headers or {})
         if intent and method != "GET":
             headers["X-Registry-Intent"] = "write"
         data = None
@@ -68,8 +69,11 @@ class Client:
             assert response.status in allowed, (method, path, response.status, expected, payload)
             return json.loads(payload) if payload else None
 
-    def login(self, name):
-        return self.request("/api/session", method="POST", body={"username": name, "password": f"demo-{name}-2026"})
+    def login(self, name, password=None):
+        data = self.request("/api/session", method="POST", body={"username": name, "password": password if password is not None else f"demo-{name}-2026"})
+        if self.base.startswith("https://"):
+            assert any(cookie.name == "registry_session" and cookie.secure for cookie in self.cookies)
+        return data
 
     def action(self, case, command, expected=200):
         return self.request(
@@ -80,16 +84,23 @@ class Client:
         )
 
 
-def run_workflow(endpoint):
+def run_workflow(endpoint, accounts=None, test_title="Uji register dokumen pelanggan"):
     owner, reviewer, auditor = (Client(endpoint) for _ in range(3))
+    accounts = accounts or {
+        role: {"name": name, "password": None}
+        for role, name in (("requester", "pengaju"), ("reviewer", "peninjau"), ("auditor", "auditor"))
+    }
     owner.request("/api/cases", expected=401)
+    if endpoint.startswith("http://"):
+        owner.request("/health", headers={"Host": "unexpected.invalid"}, expected=421)
     owner.request("/api/session", method="POST", intent=False, body={"username": "pengaju", "password": "demo-pengaju-2026"}, expected=403)
-    assert owner.login("pengaju")["role"] == "requester"
-    assert reviewer.login("peninjau")["role"] == "reviewer"
-    assert auditor.login("auditor")["role"] == "auditor"
+    owner.request("/api/session", method="POST", body={}, headers={"Origin": "https://unexpected.invalid"}, expected=403)
+    assert owner.login(**accounts["requester"])["role"] == "requester"
+    assert reviewer.login(**accounts["reviewer"])["role"] == "reviewer"
+    assert auditor.login(**accounts["auditor"])["role"] == "auditor"
 
     fields = {
-        "title": "Uji register dokumen pelanggan",
+        "title": test_title,
         "department": "Operasi",
         "system": "Asisten internal",
         "purpose": "Menyusun ringkasan untuk diverifikasi staf.",
@@ -124,7 +135,7 @@ def run_workflow(endpoint):
     owner.action(old_revision, {"type": "submit"}, expected=409)
     auditor.action(case, approve, expected=403)
     second_reviewer = Client(endpoint)
-    second_reviewer.login("peninjau")
+    second_reviewer.login(**accounts["reviewer"])
     def approve_concurrently(client):
         return client.action(case, approve, expected=(200, 409))
     with ThreadPoolExecutor(max_workers=2) as worker:

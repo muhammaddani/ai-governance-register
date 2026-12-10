@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -15,6 +15,7 @@ use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use crate::{
     auth::{SESSION_AGE, Sessions},
+    origin::Origin,
     store::Store,
 };
 use ai_governance_register::{
@@ -32,14 +33,16 @@ struct App {
     store: Arc<Store>,
     sessions: Arc<Sessions>,
     password_workers: Arc<Semaphore>,
+    origin: Origin,
     demo: bool,
 }
 
-pub fn router(store: Store, demo: bool) -> Router {
+pub fn router(store: Store, demo: bool, origin: Origin) -> Router {
     let app = App {
         store: Arc::new(store),
         sessions: Arc::new(Sessions::default()),
         password_workers: Arc::new(Semaphore::new(4)),
+        origin: origin.clone(),
         demo,
     };
     Router::new()
@@ -65,7 +68,10 @@ pub fn router(store: Store, demo: bool) -> Router {
                 )
             }),
         )
-        .route("/health", get(|| async { Json(json!({"status":"ready"})) }))
+        .route(
+            "/health",
+            get(|| async { Json(json!({"status":"ready", "version":env!("CARGO_PKG_VERSION")})) }),
+        )
         .route("/api/config", get(config))
         .route("/api/session", get(session).post(login).delete(logout))
         .route("/api/cases", get(cases).post(create_case))
@@ -75,11 +81,28 @@ pub fn router(store: Store, demo: bool) -> Router {
         .route("/api/cases/{id}/verification", get(verify_stored_audit))
         .route("/api/audit/verify", post(verify_audit))
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(origin, security_headers))
         .with_state(app)
 }
 
-async fn security_headers(request: Request, next: Next) -> Response {
+async fn security_headers(State(origin): State<Origin>, request: Request, next: Next) -> Response {
+    if !origin.accepts_host(request.uri(), request.headers()) {
+        return ApiError(
+            StatusCode::MISDIRECTED_REQUEST,
+            "Alamat server tidak cocok dengan konfigurasi register.".into(),
+        )
+        .into_response();
+    }
+    if request.method() != Method::GET
+        && request.method() != Method::HEAD
+        && !origin.accepts_browser_origin(request.headers())
+    {
+        return ApiError(
+            StatusCode::FORBIDDEN,
+            "Permintaan berasal dari origin lain.".into(),
+        )
+        .into_response();
+    }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -219,8 +242,9 @@ async fn login(
         app.sessions.revoke(previous);
     }
     let cookie_header = format!(
-        "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
-        SESSION_AGE.as_secs()
+        "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        SESSION_AGE.as_secs(),
+        app.origin.cookie_suffix()
     );
     Ok(([(header::SET_COOKIE, cookie_header)], Json(authenticated)).into_response())
 }
@@ -230,7 +254,10 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respons
     if let Some(token) = cookie(&headers) {
         app.sessions.revoke(token);
     }
-    let clear = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    let clear = format!(
+        "{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        app.origin.cookie_suffix()
+    );
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 
