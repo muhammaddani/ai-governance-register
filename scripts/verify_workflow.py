@@ -1,6 +1,7 @@
 """Exercise the HTTP workflow and confirm that the register survives a restart."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import datetime as dt
 import http.cookiejar
@@ -63,7 +64,8 @@ class Client:
             response = error
         with response:
             payload = response.read()
-            assert response.status == expected, (method, path, response.status, expected, payload)
+            allowed = expected if isinstance(expected, tuple) else (expected,)
+            assert response.status in allowed, (method, path, response.status, expected, payload)
             return json.loads(payload) if payload else None
 
     def login(self, name):
@@ -98,7 +100,7 @@ def run_workflow(endpoint):
     reviewer.request("/api/cases", method="POST", body=fields, expected=403)
     case = owner.request("/api/cases", method="POST", body=fields, expected=201)
     assert case["risk"] == "high" and case["status"] == "draft" and case["revision"] == 1
-    assert len(case["missing_controls"]) == 3
+    assert case["missing_controls"] == case["required_controls"] and len(case["required_controls"]) == 3
 
     case = owner.action(case, {"type": "add_evidence", "control": "data_protection", "label": "Bukti awal", "reference": "QA-INITIAL"})
     case = owner.action(case, {"type": "edit", "fields": {**fields, "purpose": "Merangkum dokumen untuk tim verifikasi."}})
@@ -121,7 +123,15 @@ def run_workflow(endpoint):
     case = owner.action(case, {"type": "submit"})
     owner.action(old_revision, {"type": "submit"}, expected=409)
     auditor.action(case, approve, expected=403)
-    case = reviewer.action(case, approve)
+    second_reviewer = Client(endpoint)
+    second_reviewer.login("peninjau")
+    def approve_concurrently(client):
+        return client.action(case, approve, expected=(200, 409))
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        decisions = list(worker.map(approve_concurrently, [reviewer, second_reviewer]))
+    assert sum(result.get("status") == "approved" for result in decisions) == 1
+    assert sum("error" in result for result in decisions) == 1
+    case = next(result for result in decisions if result.get("status") == "approved")
     assert case["status"] == "approved" and case["review_on"] == review_date and case["revision"] == 12
     path = f"/api/cases/{case['id']}"
     exported = auditor.request(path + "/export")
@@ -132,7 +142,11 @@ def run_workflow(endpoint):
     assert withdrawn["evidence"]["reference"] == "QA-WITHDRAWN" and withdrawn["note"]
     assert exported["audit"][-1]["actor"]["role"] == "reviewer"
     verify = "/api/audit/verify"
-    assert auditor.request(verify, method="POST", body=exported)["revisions_checked"] == 12
+    report = auditor.request(verify, method="POST", body=exported)
+    assert report["revisions_checked"] == 12
+    assert auditor.request(path + "/verification") == report
+    reviewer.request(path + "/verification", expected=403)
+    auditor.request("/api/cases/99999/verification", expected=404)
     owner.request(verify, method="POST", body=exported, expected=403)
     corrupt = json.loads(json.dumps(exported))
     corrupt["audit"][-1]["actor"]["role"] = "auditor"
@@ -168,7 +182,7 @@ def main():
             item = reviewer.request(path)["case"]
             updated = reviewer.action(item, {"type": "reopen", "note": "Mulai peninjauan berkala."})
             assert updated["status"] == "in_review" and updated["review_on"] is None
-    print("HTTP workflow passed: access roles, mandatory evidence, stale edits, audit export, durable restart, and re-review.")
+    print("HTTP workflow passed: access roles, evidence, concurrent decisions, audit verification, restart, and re-review.")
 
 
 if __name__ == "__main__":

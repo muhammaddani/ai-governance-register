@@ -12,8 +12,8 @@
   <main id="login" class="login-screen" hidden>
     <section class="login-intro">
       <div class="brand"><span class="brand-mark" aria-hidden="true">AI</span><span>Register AI</span></div>
-      <h1>Penggunaan AI dengan keputusan yang jelas.</h1>
-      <p>Ajukan penggunaan AI, tinjau risikonya, dan simpan bukti serta persetujuan dalam satu register organisasi.</p>
+      <h1>Register penggunaan AI</h1>
+      <p>Ajukan kasus penggunaan, lengkapi bukti kontrol, dan telusuri keputusan peninjauan.</p>
     </section>
     <section class="login-panel" aria-labelledby="login-title">
       <h2 id="login-title">Masuk ke register</h2>
@@ -25,11 +25,10 @@
       <p id="login-error" class="form-error" role="alert" hidden></p>
       <p id="sandbox-info" hidden>Pilih salah satu peran. Perubahan hanya ada di tab ini dan berlaku saat kamu berganti peran. Gunakan data fiktif.</p>
       <div id="demo-options" class="demo-options" hidden>
-        <p>Masuk dengan akun demo</p>
-        <div class="button-row">
-          <button type="button" class="button small" data-demo="pengaju">Pengaju</button>
-          <button type="button" class="button small" data-demo="peninjau">Peninjau</button>
-          <button type="button" class="button small" data-demo="auditor">Auditor</button>
+        <div class="role-options" aria-label="Akun demo">
+          <button type="button" data-demo="pengaju"><strong>Pengaju</strong><small>Buat pengajuan dan catat bukti</small></button>
+          <button type="button" data-demo="peninjau"><strong>Peninjau</strong><small>Tinjau risiko dan ambil keputusan</small></button>
+          <button type="button" data-demo="auditor"><strong>Auditor</strong><small>Periksa riwayat dan ekspor audit</small></button>
         </div>
         <button id="reset-sandbox" type="button" class="button small" hidden>Atur ulang data demo</button>
       </div>
@@ -53,14 +52,14 @@
 
     <main class="workspace">
       <header class="topline">
-        <span>Inventaris dan peninjauan</span>
+        <span id="role-context"></span>
         <span id="demo-badge" class="badge neutral" hidden>Data demo</span>
       </header>
       <div class="workspace-content">
         <section class="page-header">
           <div>
             <h1>Register penggunaan AI</h1>
-            <p>Pantau pengajuan, risiko, dan keputusan penggunaan AI di organisasi.</p>
+            <p id="register-guidance"></p>
           </div>
           <div class="button-row">
             <button id="new-case" class="button primary" type="button" hidden>Pengajuan baru</button>
@@ -97,6 +96,7 @@
       <div><p id="detail-ref" class="meta"></p><h2 id="detail-title"></h2></div>
       <button id="close-detail" class="button small" type="button">Tutup</button>
     </div>
+    <p id="detail-feedback" class="sr-only" role="status"></p>
     <div id="detail-body" class="detail-body"></div>
   </dialog>
 

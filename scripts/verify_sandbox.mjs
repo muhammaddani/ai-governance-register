@@ -42,6 +42,8 @@ item = update(first, item, { type: "submit" });
 login(first, "peninjau");
 item = update(first, item, approval);
 assert.equal(item.status, "approved");
+const verificationPath = `${cases}/${item.id}/verification`;
+assert.throws(() => first.request(verificationPath), { status: 403 });
 
 assert.equal(login(first, "auditor").role, "auditor");
 assert.throws(() => update(first, item, { type: "reopen", note: "Coba buka kembali." }), { status: 403 });
@@ -50,6 +52,7 @@ const exported = first.request(auditPath);
 assert.equal(exported.audit.at(-1).action, "approved");
 const verify = (bundle) => first.request("/api/audit/verify", { method: "POST", body: bundle });
 assert.equal(verify(exported).revisions_checked, item.revision);
+assert.deepEqual(first.request(verificationPath), verify(exported));
 assert.equal(exported.audit.find((event) => event.action === "evidence_withdrawn").evidence.reference, "DEMO-OLD");
 const changedRisk = { ...exported, risk: "low" };
 assert.throws(() => verify(changedRisk), { status: 422 });

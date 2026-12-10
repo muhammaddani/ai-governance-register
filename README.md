@@ -2,7 +2,7 @@
 
 Sistem informasi untuk tim operasi, risiko, dan audit yang perlu mendata penggunaan AI, memeriksa kontrol, dan mendokumentasikan keputusan sebelum penggunaan disetujui. Setiap pengajuan menyimpan tujuan, unit pemilik, klasifikasi data, tingkat otomatisasi, dan tanggal peninjauan kembali.
 
-[Coba demo publik](https://muhammaddani.github.io/ai-governance-register/) · [Pemeriksaan dan deployment](https://github.com/muhammaddani/ai-governance-register/actions)
+[Coba demo publik](https://muhammaddani.github.io/ai-governance-register/) · [Studi kasus dengan screenshot dan arsitektur](docs/case-study/) · [Pemeriksaan dan deployment](https://github.com/muhammaddani/ai-governance-register/actions)
 
 Demo menyediakan tiga tombol peran dan empat pengajuan fiktif. Gunakan **Ganti peran** untuk meneruskan pengajuan yang sama saat berpindah antara Pengaju, Peninjau, dan Auditor. Aturan risiko dan persetujuan berjalan dari modul Rust yang dikompilasi ke WebAssembly. Data demo disimpan untuk tab itu melalui `sessionStorage` dan akan kembali ke kasus awal ketika tab ditutup atau data demo diatur ulang. Gunakan mode `serve` untuk mode organisasi dengan akun terpisah dan database persisten.
 
@@ -24,14 +24,14 @@ Buka [http://127.0.0.1:3085](http://127.0.0.1:3085). Halaman masuk menyediakan t
 | --- | --- |
 | Pengaju | Membuat pengajuan, mengubah draf sendiri, menambahkan atau menarik referensi bukti dengan alasan, dan mengirim pengajuan untuk ditinjau. |
 | Peninjau | Meninjau pengajuan, meminta revisi, menyetujui atau menolak dengan alasan, serta membuka peninjauan ulang atau mengakhiri penggunaan yang telah disetujui. |
-| Auditor | Membaca register, mengunduh paket audit JSON, dan memutar ulang riwayat untuk memverifikasi konsistensinya. |
+| Auditor | Membaca register, memeriksa riwayat langsung dari kasus, serta mengunduh atau memverifikasi paket audit JSON. |
 
 ### Contoh peninjauan
 
 1. Sebagai pengaju, buat kasus asisten AI yang merangkum dokumen pelanggan. Pilih data terbatas, isi tujuan penggunaan, lalu ajukan.
 2. Sebagai peninjau, buka kasus dan lihat kontrol yang wajib dipenuhi. Kembalikan pengajuan disertai catatan revisi.
 3. Sebagai pengaju, masukkan referensi untuk perlindungan data, pengawasan manusia, dan evaluasi. Jika referensi salah, pilih **Tarik bukti** dan isi alasannya. Tambahkan rujukan yang benar, lalu ajukan ulang.
-4. Sebagai peninjau, catat alasan persetujuan dan tanggal tinjau ulang. Sebagai auditor, buka kasus yang sama dan pilih **Unduh jejak audit**.
+4. Sebagai peninjau, catat alasan persetujuan dan tanggal tinjau ulang. Sebagai auditor, buka kasus yang sama dan pilih **Periksa riwayat** untuk verifikasi langsung, atau **Unduh jejak audit** untuk menyimpan paketnya.
 5. Di dashboard auditor, buka **Verifikasi audit** dan pilih berkas yang baru diunduh. Hasilnya menunjukkan nomor pengajuan, jumlah revisi yang diperiksa, status akhir, dan risiko. Untuk uji negatif dengan data demo, ubah status akhir pada salinan berkas. Pemeriksaan akan menemukan perbedaan.
 
 Risiko dihitung dengan aturan yang bisa ditelusuri. Data terbatas atau tindakan otomatis ke sistem luar memicu risiko tinggi. Penggunaan data internal tanpa tindakan eksternal memicu risiko sedang. Penggunaan data publik tanpa tindakan eksternal dikelompokkan sebagai risiko rendah. Risiko sedang memerlukan bukti perlindungan data. Risiko tinggi juga memerlukan bukti pengawasan manusia dan evaluasi. Peninjau menentukan keputusan akhir.

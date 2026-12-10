@@ -45,11 +45,12 @@ export function sandboxClient(wasm, storage) {
       if (method === "GET") return call("cases");
       if (method === "POST") return call("create", { fields: body });
     }
-    const match = /^\/api\/cases\/(\d+)(?:\/(actions|export))?$/.exec(path);
+    const match = /^\/api\/cases\/(\d+)(?:\/(actions|export|verification))?$/.exec(path);
     if (match) {
       const id = Number(match[1]);
       if (!match[2] && method === "GET") return call("case", { id });
       if (match[2] === "export" && method === "GET") return call("export", { id });
+      if (match[2] === "verification" && method === "GET") return call("verify_stored_audit", { id });
       if (match[2] === "actions" && method === "POST") return call("apply", { id, ...body });
     }
     throw new Error("Rute demo tidak dikenal.");

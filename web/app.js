@@ -13,6 +13,11 @@ const statuses = {
   approved: "Disetujui", rejected: "Ditolak", retired: "Dihentikan",
 };
 const roles = { requester: "Pengaju", reviewer: "Peninjau", auditor: "Auditor" };
+const roleGuidance = {
+  requester: "Buat draf dan lengkapi bukti untuk pengajuan milikmu.",
+  reviewer: "Buka antrean peninjauan untuk memeriksa bukti dan mencatat keputusan.",
+  auditor: "Periksa riwayat pengajuan atau verifikasi paket audit yang sudah diunduh.",
+};
 const risks = { low: "Rendah", medium: "Sedang", high: "Tinggi" };
 const classes = { public: "Publik", internal: "Internal", restricted: "Terbatas" };
 const automation = { advice: "Memberi saran", external_action: "Tindakan eksternal" };
@@ -121,6 +126,8 @@ function showLogin() {
   $("app").hidden = true;
   $("login").hidden = false;
   $("login-form").reset();
+  const firstField = publicDemo ? $("demo-options").querySelector("button") : $("login-form").elements.username;
+  firstField.focus();
 }
 
 async function enter(user) {
@@ -130,6 +137,8 @@ async function enter(user) {
   $("initials").textContent = user.name.split(/\s+/).slice(0, 2).map((segment) => segment[0]).join("").toUpperCase();
   $("account-name").textContent = user.name;
   $("account-role").textContent = roles[user.role];
+  $("role-context").textContent = roles[user.role];
+  $("register-guidance").textContent = roleGuidance[user.role];
   $("new-case").hidden = user.role !== "requester";
   $("open-audit").hidden = user.role !== "auditor";
   $("login").hidden = true;
@@ -167,7 +176,8 @@ function renderRegister() {
     const link = make("button", { type: "button", class: "case-link" }, item.fields.title);
     link.addEventListener("click", () => openCase(item.id));
     return make("tr", {},
-      make("td", {}, link, make("small", {}, caseLabel(item.id) + " · " + item.fields.department)),
+      make("td", {}, link, make("small", {}, caseLabel(item.id) + " · " + item.fields.department),
+        item.review_on ? make("small", { class: "mobile-review" }, "Tinjau ulang " + formatDate(item.review_on)) : null),
       make("td", {}, item.owner.name, make("small", {}, item.fields.system)),
       make("td", {}, badge(item.risk, risks[item.risk])),
       make("td", {}, badge(item.status, statuses[item.status])),
@@ -181,6 +191,9 @@ function renderRegister() {
     if (node.dataset.view === view) node.setAttribute("aria-current", "page");
     else node.removeAttribute("aria-current");
   }
+  for (const node of document.querySelectorAll(".metric[data-view]")) {
+    node.setAttribute("aria-pressed", String(node.dataset.view === view));
+  }
 }
 
 async function openCase(id) {
@@ -189,10 +202,12 @@ async function openCase(id) {
     state.detail = result;
     renderDetail(result);
     if (!$("detail").open) $("detail").showModal();
+    return true;
   } catch (error) {
     if (error.status === 401) showLogin();
     else notify(error.message);
   }
+  return false;
 }
 
 function field(label, value) {
@@ -203,8 +218,12 @@ function optionList(values) {
   return Object.entries(values).map(([key, name]) => make("option", { value: key }, name));
 }
 
+function auditSummary(result) {
+  return `${caseLabel(result.case_id)} konsisten. ${result.revisions_checked} revisi diperiksa · ${statuses[result.final_status]} · Risiko ${risks[result.risk].toLowerCase()}.`;
+}
+
 function renderDetail({ case: item, audit }) {
-  $("detail-ref").textContent = caseLabel(item.id) + " · " + item.fields.department;
+  $("detail-ref").textContent = `${caseLabel(item.id)} · ${item.fields.department} · Revisi ${item.revision}`;
   $("detail-title").textContent = item.fields.title;
 
   const overview = make("div", { class: "stack" },
@@ -221,25 +240,36 @@ function renderDetail({ case: item, audit }) {
     ),
   );
 
+  const lastDecision = [...audit].reverse().find((event) => ["changes_requested", "approved", "rejected", "reopened", "retired"].includes(event.action));
+  if (lastDecision && ["changes_requested", "approved", "rejected", "retired"].includes(item.status)) {
+    overview.append(make("aside", { class: "decision-note" },
+      make("strong", {}, actionNames[lastDecision.action]),
+      make("p", {}, lastDecision.note),
+      make("small", {}, lastDecision.actor.name + " · " + timestampFormatter.format(new Date(lastDecision.at))),
+    ));
+  }
+
   const actions = make("div", { class: "button-row" });
   if (item.permissions.edit) actions.append(button("Edit pengajuan", () => showEditor(item)));
-  if (item.permissions.submit) actions.append(button("Ajukan peninjauan", () => submitAction(item, { type: "submit" }), "primary"));
+  if (item.permissions.submit) actions.append(button("Ajukan peninjauan", (event) => submitAction(item, { type: "submit" }, event.currentTarget), "primary"));
   if (item.permissions.decide) {
     const approve = button("Setujui", () => openDecision(item, "approve"), "primary");
     approve.disabled = item.missing_controls.length > 0;
-    if (approve.disabled) approve.title = "Lengkapi bukti kontrol wajib";
+    if (approve.disabled) approve.setAttribute("aria-describedby", "control-guidance");
     actions.append(approve, button("Minta revisi", () => openDecision(item, "request_changes")), button("Tolak", () => openDecision(item, "reject"), "danger"));
   }
   if (item.permissions.reopen) actions.append(button("Mulai tinjau ulang", () => openDecision(item, "reopen")));
   if (item.permissions.retire) actions.append(button("Hentikan penggunaan", () => openDecision(item, "retire"), "danger"));
-  actions.append(publicDemo
-    ? button("Unduh jejak audit", () => downloadAudit(item.id), "small")
-    : make("a", { class: "button small", href: "/api/cases/" + item.id + "/export" }, "Unduh jejak audit"));
-
   const evidence = make("section", {}, make("h3", {}, "Bukti kontrol"));
-  if (item.missing_controls.length) {
-    evidence.append(make("p", { class: "detail-subtitle" }, "Perlu dilengkapi: " + item.missing_controls.map((key) => controls[key]).join(", ") + "."));
-  }
+  const required = item.required_controls;
+  const ready = required.length - item.missing_controls.length;
+  evidence.append(make("p", { id: "control-guidance", class: "detail-subtitle" }, required.length
+    ? `${ready} dari ${required.length} kontrol memiliki bukti.${item.missing_controls.length ? " Lengkapi semua bukti wajib sebelum persetujuan." : ""}`
+    : "Tidak ada bukti wajib untuk tingkat risiko ini."));
+  if (required.length) evidence.append(make("ul", { class: "control-checklist", "aria-label": "Kontrol wajib" }, required.map((key) => {
+    const missing = item.missing_controls.includes(key);
+    return make("li", {}, controls[key], badge(missing ? "medium" : "approved", missing ? "Belum ada bukti" : "Bukti tercatat"));
+  })));
   if (item.evidence.length) {
     evidence.append(make("ul", { class: "list" }, item.evidence.map((record, index) =>
       make("li", { class: "evidence-row" },
@@ -247,12 +277,11 @@ function renderDetail({ case: item, audit }) {
         item.permissions.edit ? button("Tarik bukti", () => openDecision(item, "withdraw_evidence", { index, label: record.label }), "small") : null,
       )
     )));
-  } else if (!item.missing_controls.length) {
-    evidence.append(make("p", { class: "detail-subtitle" }, "Belum ada bukti yang dicatat."));
   }
 
   if (item.permissions.edit) {
     const select = make("select", { name: "control" }, optionList(controls));
+    if (item.missing_controls.length) select.value = item.missing_controls[0];
     const form = make("form", { class: "stack" },
       make("div", { class: "form-grid" },
         make("label", {}, "Kontrol", select),
@@ -269,17 +298,37 @@ function renderDetail({ case: item, audit }) {
     evidence.append(form);
   }
 
-  const timeline = make("section", {},
-    make("h3", {}, "Jejak audit"),
+  const auditActions = make("div", { class: "button-row" }, publicDemo
+    ? button("Unduh jejak audit", () => downloadAudit(item.id), "small")
+    : make("a", { class: "button small", href: "/api/cases/" + item.id + "/export" }, "Unduh jejak audit"));
+  const auditReport = make("output", { class: "audit-result", "aria-live": "polite", hidden: true });
+  if (state.user.role === "auditor") auditActions.append(button("Periksa riwayat", async (event) => {
+    const control = event.currentTarget;
+    control.disabled = true;
+    alertMessage(auditReport);
+    alertMessage($("detail-error"));
+    try {
+      const result = await request(`/api/cases/${item.id}/verification`);
+      alertMessage(auditReport, auditSummary(result));
+    } catch (error) {
+      if (error.status === 401) showLogin();
+      else alertMessage($("detail-error"), error.message);
+    } finally {
+      control.disabled = false;
+    }
+  }, "small"));
+  const timeline = make("section", { class: "timeline" },
+    make("h3", {}, "Jejak audit"), auditActions, auditReport,
     make("ol", { class: "list" }, [...audit].reverse().map((event) => make("li", {},
       make("strong", {}, actionNames[event.action] || event.action),
-      make("p", {}, event.actor.name + " · " + timestampFormatter.format(new Date(event.at))),
+      make("p", {}, `Revisi ${event.revision} · ${event.actor.name} · ${timestampFormatter.format(new Date(event.at))}`),
       event.note ? make("p", {}, event.note) : null,
       event.evidence ? make("p", {}, event.evidence.label + " · " + event.evidence.reference) : null,
     ))),
   );
   const error = make("p", { id: "detail-error", class: "form-error", role: "alert", hidden: true });
-  $("detail-body").replaceChildren(overview, actions, error, make("div", { id: "decision-box", hidden: true }), evidence, timeline);
+  $("detail-body").replaceChildren(make("div", { class: "case-content" }, overview, actions, error,
+    make("div", { id: "decision-box", hidden: true }), evidence), timeline);
 }
 
 function openDecision(item, type, withdrawal) {
@@ -313,11 +362,17 @@ async function submitAction(item, command, control) {
     await request("/api/cases/" + item.id + "/actions", {
       method: "POST", body: { revision: item.revision, command },
     });
-    await openCase(item.id);
+    if ($("detail").open && state.detail?.case.id === item.id && await openCase(item.id)) {
+      $("detail-feedback").textContent = "Perubahan disimpan. Rincian pengajuan diperbarui.";
+    }
     await reload();
   } catch (error) {
     if (error.status === 401) showLogin();
-    else alertMessage($("detail-error"), error.message);
+    else {
+      const message = $("detail-error");
+      alertMessage(message, error.message);
+      if (error.status === 409) message.append(" ", button("Muat revisi terbaru", () => openCase(item.id), "small"));
+    }
   } finally {
     if (control) control.disabled = false;
   }
@@ -421,7 +476,7 @@ $("audit-form").addEventListener("submit", async (event) => {
       throw new Error("Berkas tidak memuat JSON yang valid.");
     }
     const result = await request("/api/audit/verify", { method: "POST", body: bundle });
-    alertMessage($("audit-result"), `${caseLabel(result.case_id)} konsisten. ${result.revisions_checked} revisi diperiksa · ${statuses[result.final_status]} · Risiko ${risks[result.risk].toLowerCase()}.`);
+    alertMessage($("audit-result"), auditSummary(result));
   } catch (error) {
     alertMessage($("audit-error"), error.message);
   } finally {

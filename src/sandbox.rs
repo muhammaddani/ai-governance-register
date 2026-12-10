@@ -110,6 +110,9 @@ enum Operation {
     VerifyAudit {
         bundle: Box<AuditBundle>,
     },
+    VerifyStoredAudit {
+        id: u64,
+    },
 }
 
 impl Call {
@@ -196,10 +199,21 @@ impl Sandbox {
                 if actor.role != crate::model::Role::Auditor {
                     return Err(DomainError::Forbidden.into());
                 }
-                match audit::verify(&bundle) {
-                    Ok(report) => json!(report),
-                    Err(error) => return Ok(json!({"status": 422, "error": format!("{error:#}")})),
+                return Ok(verify_reply(&bundle));
+            }
+            Operation::VerifyStoredAudit { id } => {
+                if actor.role != crate::model::Role::Auditor {
+                    return Err(DomainError::Forbidden.into());
                 }
+                let entry = self
+                    .records
+                    .iter()
+                    .find(|entry| entry.case.id == id)
+                    .ok_or(DomainError::NotFound)?;
+                return Ok(verify_reply(&AuditBundle::new(
+                    entry.case.clone(),
+                    entry.audit.clone(),
+                )));
             }
             Operation::Create { fields } => {
                 if self.records.len() >= 24 {
@@ -240,5 +254,12 @@ impl Sandbox {
             _ => unreachable!("session operations handled before role checks"),
         };
         Ok(json!({"data": data}))
+    }
+}
+
+fn verify_reply(bundle: &AuditBundle) -> Value {
+    match audit::verify(bundle) {
+        Ok(report) => json!({"data": report}),
+        Err(error) => json!({"status": 422, "error": format!("{error:#}")}),
     }
 }

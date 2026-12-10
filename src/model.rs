@@ -459,6 +459,7 @@ pub struct CaseView {
     #[serde(flatten)]
     case: Case,
     risk: Risk,
+    required_controls: Vec<Control>,
     missing_controls: Vec<Control>,
     permissions: Permissions,
 }
@@ -467,6 +468,7 @@ impl CaseView {
     pub fn new(case: Case, user: &Actor) -> Self {
         Self {
             risk: case.fields.risk(),
+            required_controls: case.fields.required_controls(),
             missing_controls: case.missing_controls(),
             permissions: case.permissions(user),
             case,

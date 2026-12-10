@@ -11,6 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use crate::{
     auth::{SESSION_AGE, Sessions},
@@ -30,6 +31,7 @@ const COOKIE: &str = "registry_session";
 struct App {
     store: Arc<Store>,
     sessions: Arc<Sessions>,
+    password_workers: Arc<Semaphore>,
     demo: bool,
 }
 
@@ -37,6 +39,7 @@ pub fn router(store: Store, demo: bool) -> Router {
     let app = App {
         store: Arc::new(store),
         sessions: Arc::new(Sessions::default()),
+        password_workers: Arc::new(Semaphore::new(4)),
         demo,
     };
     Router::new()
@@ -69,6 +72,7 @@ pub fn router(store: Store, demo: bool) -> Router {
         .route("/api/cases/{id}", get(detail))
         .route("/api/cases/{id}/actions", post(apply))
         .route("/api/cases/{id}/export", get(export))
+        .route("/api/cases/{id}/verification", get(verify_stored_audit))
         .route("/api/audit/verify", post(verify_audit))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn(security_headers))
@@ -119,6 +123,12 @@ impl From<anyhow::Error> for ApiError {
 }
 
 type ApiResult<T> = Result<T, ApiError>;
+
+async fn background<T: Send + 'static>(
+    work: impl FnOnce() -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    spawn_blocking(work).await.map_err(anyhow::Error::from)?
+}
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
     headers
@@ -180,13 +190,22 @@ async fn login(
     let authenticated = if credentials.username.len() > 48 || credentials.password.len() > 256 {
         None
     } else {
-        tokio::task::spawn_blocking(move || {
-            store.user(credentials.username.trim()).map(|user| {
-                user.and_then(|user| user.accepts(&credentials.password).then_some(user.actor))
-            })
+        let permit = app.password_workers.try_acquire_owned().map_err(|_| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Layanan masuk sedang sibuk. Coba lagi sebentar.".into(),
+            )
+        })?;
+        background(move || {
+            let _permit = permit;
+            store
+                .user(credentials.username.trim())
+                .map(|user| {
+                    user.and_then(|user| user.accepts(&credentials.password).then_some(user.actor))
+                })
+                .map_err(ApiError::from)
         })
-        .await
-        .map_err(anyhow::Error::from)??
+        .await?
     };
     let authenticated = authenticated.ok_or_else(|| {
         ApiError(
@@ -217,12 +236,15 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respons
 
 async fn cases(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<RegisterView>> {
     let user = actor(&app, &headers)?;
-    let cases = app
-        .store
-        .cases(&user)?
-        .into_iter()
-        .map(|case| CaseView::new(case, &user))
-        .collect();
+    let cases = background(move || {
+        Ok(app
+            .store
+            .cases(&user)?
+            .into_iter()
+            .map(|case| CaseView::new(case, &user))
+            .collect())
+    })
+    .await?;
     Ok(Json(RegisterView {
         today: time::OffsetDateTime::now_utc().date().to_string(),
         cases,
@@ -235,11 +257,14 @@ async fn detail(
     Path(id): Path<u64>,
 ) -> ApiResult<Json<DetailView>> {
     let user = actor(&app, &headers)?;
-    let (case, audit) = app.store.detail(id, &user)?;
-    Ok(Json(DetailView {
-        case: CaseView::new(case, &user),
-        audit,
-    }))
+    background(move || {
+        let (case, audit) = app.store.detail(id, &user)?;
+        Ok(Json(DetailView {
+            case: CaseView::new(case, &user),
+            audit,
+        }))
+    })
+    .await
 }
 
 async fn create_case(
@@ -249,8 +274,11 @@ async fn create_case(
 ) -> ApiResult<(StatusCode, Json<CaseView>)> {
     check_mutation(&headers)?;
     let user = actor(&app, &headers)?;
-    let case = app.store.create_case(&user, fields)?;
-    Ok((StatusCode::CREATED, Json(CaseView::new(case, &user))))
+    background(move || {
+        let case = app.store.create_case(&user, fields)?;
+        Ok((StatusCode::CREATED, Json(CaseView::new(case, &user))))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -268,10 +296,13 @@ async fn apply(
 ) -> ApiResult<Json<CaseView>> {
     check_mutation(&headers)?;
     let user = actor(&app, &headers)?;
-    let case = app
-        .store
-        .apply(&user, id, update.revision, update.command)?;
-    Ok(Json(CaseView::new(case, &user)))
+    background(move || {
+        let case = app
+            .store
+            .apply(&user, id, update.revision, update.command)?;
+        Ok(Json(CaseView::new(case, &user)))
+    })
+    .await
 }
 
 async fn export(
@@ -280,18 +311,45 @@ async fn export(
     Path(id): Path<u64>,
 ) -> ApiResult<Response> {
     let user = actor(&app, &headers)?;
-    let (case, audit) = app.store.detail(id, &user)?;
-    let download = format!("attachment; filename=\"ai-register-{id}.json\"");
-    let payload = AuditBundle::new(case, audit);
-    Ok(([(header::CONTENT_DISPOSITION, download)], Json(payload)).into_response())
+    background(move || {
+        let (case, audit) = app.store.detail(id, &user)?;
+        let download = format!("attachment; filename=\"ai-register-{id}.json\"");
+        let payload = AuditBundle::new(case, audit);
+        Ok(([(header::CONTENT_DISPOSITION, download)], Json(payload)).into_response())
+    })
+    .await
+}
+
+async fn verify_stored_audit(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> ApiResult<Json<Verification>> {
+    let user = require_auditor(&app, &headers)?;
+    background(move || {
+        let (case, audit) = app.store.detail(id, &user)?;
+        verify_bundle(&AuditBundle::new(case, audit))
+    })
+    .await
+}
+
+fn require_auditor(app: &App, headers: &HeaderMap) -> ApiResult<Actor> {
+    let user = actor(app, headers)?;
+    if user.role != Role::Auditor {
+        return Err(anyhow::Error::from(DomainError::Forbidden).into());
+    }
+    Ok(user)
+}
+
+fn verify_bundle(bundle: &AuditBundle) -> ApiResult<Json<Verification>> {
+    audit::verify(bundle)
+        .map(Json)
+        .map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{error:#}")))
 }
 
 async fn verify_audit(State(app): State<App>, request: Request) -> ApiResult<Json<Verification>> {
     check_mutation(request.headers())?;
-    let user = actor(&app, request.headers())?;
-    if user.role != Role::Auditor {
-        return Err(anyhow::Error::from(DomainError::Forbidden).into());
-    }
+    require_auditor(&app, request.headers())?;
     let bytes = to_bytes(request.into_body(), 5 * 1024 * 1024)
         .await
         .map_err(|_| {
@@ -300,13 +358,14 @@ async fn verify_audit(State(app): State<App>, request: Request) -> ApiResult<Jso
                 "Berkas audit melebihi batas 5 MiB atau tidak dapat dibaca.".into(),
             )
         })?;
-    let bundle: AuditBundle = serde_json::from_slice(&bytes).map_err(|_| {
-        ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Format paket audit JSON tidak valid.".into(),
-        )
-    })?;
-    let report = audit::verify(&bundle)
-        .map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{error:#}")))?;
-    Ok(Json(report))
+    background(move || {
+        let bundle: AuditBundle = serde_json::from_slice(&bytes).map_err(|_| {
+            ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Format paket audit JSON tidak valid.".into(),
+            )
+        })?;
+        verify_bundle(&bundle)
+    })
+    .await
 }
