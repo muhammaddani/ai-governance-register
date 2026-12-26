@@ -3,6 +3,7 @@ name = "ai-governance-register"
 version = "1.0.0"
 edition = "2024"
 description = "An information system for reviewing and tracking organizational AI use"
+license = "MIT"
 
 [dependencies]
 anyhow = "1"

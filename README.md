@@ -94,3 +94,7 @@ Biner Linux hasil build lokal bisa dijalankan melalui WSL di komputer pengembang
 ```powershell
 wsl.exe --distribution docker-desktop --exec /bin/sh -c 'cd /mnt/host/e/github/ai-governance-register && exec ./target/x86_64-unknown-linux-musl/release/ai-governance-register demo'
 ```
+
+## Lisensi
+
+[MIT](LICENSE) © [Muhammad Dani Noar](https://github.com/muhammaddani)
