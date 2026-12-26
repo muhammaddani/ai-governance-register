@@ -8,6 +8,7 @@ use ai_governance_register::{
 };
 use common::{CONTROLS, History, NOW, STATUSES, add, approve, high_risk, owner, reviewer};
 use serde_json::{Value, json};
+use time::Duration;
 
 /// Uses every kind of action. Event `n` in the package has revision `n + 1`.
 fn full_history() -> History {
@@ -75,7 +76,7 @@ fn demo_cases_have_a_verifiable_history() {
 #[test]
 fn modified_packages_are_refused() {
     type Change = fn(&mut Value);
-    let changes: [(&str, Change); 27] = [
+    let changes: [(&str, Change); 30] = [
         ("format version", |p| p["schema_version"] = json!(2)),
         ("risk", |p| p["risk"] = json!("low")),
         ("case number zero", |p| p["case"]["id"] = json!(0)),
@@ -140,6 +141,15 @@ fn modified_packages_are_refused() {
             p["audit"][6]["evidence_index"] = json!(4)
         }),
         ("event time", |p| p["audit"][3]["at"] = json!("kemarin")),
+        ("approval before the submission", |p| {
+            p["audit"][11]["at"] = json!("2026-12-27T09:09:59Z")
+        }),
+        ("event moved past the next one", |p| {
+            p["audit"][3]["at"] = json!("2027-12-27T09:00:00Z")
+        }),
+        ("approval by the owner as a reviewer", |p| {
+            p["audit"][11]["actor"]["username"] = p["audit"][0]["actor"]["username"].clone()
+        }),
     ];
     let original = package(full_history());
     for (name, change) in changes {
@@ -148,6 +158,34 @@ fn modified_packages_are_refused() {
         assert_ne!(package, original, "{name} changed nothing");
         assert!(verify(&package).is_err(), "{name} was not noticed");
     }
+}
+
+#[test]
+fn a_history_out_of_order_is_reported_by_revision() {
+    let mut package = package(History::reaching(Status::Approved));
+    package["audit"][5]["at"] = json!("2026-12-26T09:00:00Z");
+    let error = verify(&package).err().expect("the history was accepted");
+    assert_eq!(
+        error.to_string(),
+        "Waktu revisi 6 lebih awal dari revisi sebelumnya."
+    );
+}
+
+#[test]
+fn a_clock_that_was_set_back_does_not_break_the_history() {
+    let History {
+        mut case,
+        mut audit,
+    } = History::reaching(Status::InReview);
+    let submitted_at = case.updated_at.clone();
+    let earlier = NOW - Duration::days(1);
+    let event = case
+        .apply(&reviewer(), case.revision, approve("2027-03-27"), earlier)
+        .unwrap();
+    assert_eq!(event.at, submitted_at);
+    assert_eq!(case.updated_at, submitted_at);
+    audit.push(event);
+    verify(&package(History { case, audit })).unwrap();
 }
 
 #[test]

@@ -67,7 +67,7 @@ cargo run --locked -- serve
 cargo run --locked -- verify-audit ai-register-5.json
 ```
 
-Pemeriksa menjalankan ulang tindakan dari revisi pertama, menerapkan aturan peran dan kontrol, lalu membandingkan setiap peristiwa, kasus akhir, dan risiko dengan isi paket. Pada demo publik, pemeriksaan file sepenuhnya berjalan di browser. Pada mode organisasi, auditor dapat memeriksanya melalui server lokal atau perintah di atas. Hasil membuktikan konsistensi internal paket. Pembuktian asal dan keaslian berkas memerlukan tanda tangan atau sumber tepercaya tersendiri.
+Pemeriksa menjalankan ulang tindakan dari revisi pertama, menerapkan aturan peran dan kontrol, memastikan waktunya berurutan dan pengaju tidak memutuskan pengajuannya sendiri, lalu membandingkan setiap peristiwa, kasus akhir, dan risiko dengan isi paket. Pada demo publik, pemeriksaan file sepenuhnya berjalan di browser. Pada mode organisasi, auditor dapat memeriksanya melalui server lokal atau perintah di atas. Hasil membuktikan konsistensi internal paket. Pembuktian asal dan keaslian berkas memerlukan tanda tangan atau sumber tepercaya tersendiri.
 
 ## Verifikasi
 

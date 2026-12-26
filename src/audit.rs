@@ -32,6 +32,11 @@ pub fn verify(bundle: &AuditBundle) -> Result<Verification> {
     compare(first, &generated)?;
 
     for event in subsequent {
+        ensure!(
+            event_time(event)? >= OffsetDateTime::parse(&case.updated_at, &Rfc3339)?,
+            "Waktu revisi {} lebih awal dari revisi sebelumnya.",
+            event.revision
+        );
         let action = replay_action(event).with_context(|| format!("Revisi {}", event.revision))?;
         let generated = case
             .apply(&event.actor, case.revision, action, event_time(event)?)

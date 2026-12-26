@@ -253,11 +253,13 @@ impl Case {
         let can_edit = actor.role == Role::Requester
             && self.owner.username == actor.username
             && matches!(self.status, Status::Draft | Status::ChangesRequested);
-        let approved_reviewer = actor.role == Role::Reviewer && self.status == Status::Approved;
+        // Nobody decides on their own request, whatever their role is now.
+        let can_review = actor.role == Role::Reviewer && self.owner.username != actor.username;
+        let approved_reviewer = can_review && self.status == Status::Approved;
         Permissions {
             edit: can_edit,
             submit: can_edit,
-            decide: actor.role == Role::Reviewer && self.status == Status::InReview,
+            decide: can_review && self.status == Status::InReview,
             reopen: approved_reviewer,
             retire: approved_reviewer,
         }
@@ -287,6 +289,8 @@ impl Case {
             )
             .into());
         }
+        // If the clock was set back, reuse the last recorded time to keep the history in order.
+        let now = OffsetDateTime::parse(&self.updated_at, &Rfc3339)?.max(now);
         let permissions = self.permissions(actor);
         let previous = self.status;
         let mut fields = None;

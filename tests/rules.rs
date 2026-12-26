@@ -152,6 +152,27 @@ fn another_requester_cannot_see_or_change_the_case() {
 }
 
 #[test]
+fn nobody_decides_on_their_own_request() {
+    let owner_as_reviewer = actor(&owner().username, Role::Reviewer);
+    for status in STATUSES {
+        let mut case = History::reaching(status).case;
+        let revision = case.revision;
+        for name in ACTIONS {
+            let error = refused(
+                &mut case,
+                &owner_as_reviewer,
+                revision,
+                action(name, "Alasan."),
+            );
+            assert!(
+                matches!(error, DomainError::Forbidden),
+                "{name} in {status:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_a_requester_can_create_a_case() {
     for role in [Role::Reviewer, Role::Auditor] {
         let error = Case::create(1, &actor("staf", role), high_risk(), NOW).unwrap_err();
