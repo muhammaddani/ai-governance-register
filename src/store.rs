@@ -192,3 +192,107 @@ fn save_case(tx: &WriteTransaction, case: &Case, event: &AuditEvent) -> Result<(
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use ai_governance_register::{audit, model::AuditBundle};
+
+    use super::*;
+
+    struct TemporaryDatabase(PathBuf);
+
+    impl TemporaryDatabase {
+        fn new(name: &str) -> Self {
+            let file = format!("register-ai-{}-{name}.redb", std::process::id());
+            Self(std::env::temp_dir().join(file))
+        }
+    }
+
+    impl Drop for TemporaryDatabase {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn stored_history_is_complete_and_survives_a_restart() {
+        let file = TemporaryDatabase::new("restart");
+        let [owner, _, auditor] = fixtures::actors();
+        let store = Store::open(&file.0).unwrap();
+        store.seed_demo().unwrap();
+        let (draft, _) = store.detail(4, &owner).unwrap();
+        let case = store
+            .apply(&owner, 4, draft.revision, Action::Submit)
+            .unwrap();
+        drop(store);
+
+        let store = Store::open(&file.0).unwrap();
+        assert_eq!(store.detail(4, &auditor).unwrap().0, case);
+        for id in 1..=4 {
+            let (case, history) = store.detail(id, &auditor).unwrap();
+            let revisions: Vec<_> = history.iter().map(|event| event.revision).collect();
+            assert_eq!(revisions, (1..=case.revision).collect::<Vec<_>>());
+            audit::verify(&AuditBundle::new(case, history)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_refused_action_leaves_no_trace() {
+        let file = TemporaryDatabase::new("refused");
+        let [owner, reviewer, auditor] = fixtures::actors();
+        let store = Store::open(&file.0).unwrap();
+        store.seed_demo().unwrap();
+        // Demo case 2 is in review and still misses two controls.
+        let before = store.detail(2, &auditor).unwrap();
+        let approve = || Action::Approve {
+            note: "Disetujui.".into(),
+            review_on: "9999-12-31".into(),
+        };
+        let revision = before.0.revision;
+        for (actor, revision) in [
+            (&reviewer, revision),
+            (&reviewer, revision - 1),
+            (&owner, revision),
+            (&auditor, revision),
+        ] {
+            assert!(store.apply(actor, 2, revision, approve()).is_err());
+            assert_eq!(store.detail(2, &auditor).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn a_recorded_revision_is_never_overwritten() {
+        let file = TemporaryDatabase::new("overwrite");
+        let [_, _, auditor] = fixtures::actors();
+        let store = Store::open(&file.0).unwrap();
+        store.seed_demo().unwrap();
+        let before = store.detail(1, &auditor).unwrap();
+        let (mut case, mut event) = (before.0.clone(), before.1[0].clone());
+        case.fields.title = "Judul lain".into();
+        event.note = Some("Catatan lain".into());
+
+        let tx = store.database.begin_write().unwrap();
+        assert!(save_case(&tx, &case, &event).is_err());
+        drop(tx);
+        assert_eq!(store.detail(1, &auditor).unwrap(), before);
+    }
+
+    #[test]
+    fn requesters_only_see_their_own_cases() {
+        let file = TemporaryDatabase::new("visibility");
+        let [owner, reviewer, _] = fixtures::actors();
+        let mut stranger = owner.clone();
+        stranger.username = "pengaju-lain".into();
+        let store = Store::open(&file.0).unwrap();
+        store.seed_demo().unwrap();
+        let fields = store.detail(1, &owner).unwrap().0.fields;
+        let own = store.create_case(&stranger, fields).unwrap();
+
+        assert_eq!(store.cases(&stranger).unwrap(), [own]);
+        assert!(store.detail(1, &stranger).is_err());
+        assert_eq!(store.cases(&owner).unwrap().len(), 4);
+        assert_eq!(store.cases(&reviewer).unwrap().len(), 5);
+    }
+}

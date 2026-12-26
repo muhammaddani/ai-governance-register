@@ -74,9 +74,12 @@ Pemeriksa menjalankan ulang tindakan dari revisi pertama, menerapkan aturan pera
 Jalankan dari direktori proyek dengan Python 3.9 atau lebih baru. Pada Windows, gunakan akhiran `.exe` pada path biner.
 
 ```sh
+cargo test --locked
 cargo build --locked
 python scripts/verify_workflow.py target/debug/ai-governance-register
 ```
+
+`cargo test` menguji aturan risiko, izin tiap peran, syarat persetujuan, pemeriksaan paket audit, dan penyimpanan riwayat. Skrip Python menguji alur lengkap lewat HTTP.
 
 Skenario HTTP mencakup hak akses ketiga peran, bukti wajib, revisi kedaluwarsa, persetujuan, ekspor audit, dan peninjauan ulang setelah server dimulai ulang. Pengujian WebAssembly memeriksa perpindahan peran, pemulihan data di tab yang sama, dan isolasi antara dua sesi demo.
 

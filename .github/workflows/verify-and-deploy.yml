@@ -19,7 +19,8 @@ jobs:
       - name: Check and build server
         run: |
           cargo +stable fmt --check
-          cargo +stable clippy --locked -- -D warnings
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
           cargo +stable build --locked
           python3 scripts/verify_workflow.py target/debug/ai-governance-register
       - name: Build and test browser demo
