@@ -1,6 +1,6 @@
 # AI Governance Register
 
-Sistem informasi untuk tim operasi, risiko, dan audit yang perlu mendata penggunaan AI, memeriksa kontrol, dan mendokumentasikan keputusan sebelum penggunaan disetujui. Setiap pengajuan menyimpan tujuan, unit pemilik, klasifikasi data, tingkat otomatisasi, dan tanggal peninjauan kembali.
+Sistem informasi untuk tim operasi, risiko, dan audit yang perlu mendata penggunaan AI, memeriksa kontrol, dan mendokumentasikan keputusan sebelum penggunaan disetujui. Setiap pengajuan menyimpan tujuan, unit pemilik, klasifikasi data, tingkat otomatisasi, dampak pada orang, dan tanggal peninjauan kembali.
 
 [Coba demo publik](https://muhammaddani.github.io/ai-governance-register/) · [Studi kasus dengan screenshot dan arsitektur](docs/case-study/) · [Pemeriksaan dan deployment](https://github.com/muhammaddani/ai-governance-register/actions)
 
@@ -36,7 +36,29 @@ Buka [http://127.0.0.1:3085](http://127.0.0.1:3085). Halaman masuk menyediakan t
 4. Sebagai peninjau, catat alasan persetujuan dan tanggal tinjau ulang. Sebagai auditor, buka kasus yang sama dan pilih **Periksa riwayat** untuk verifikasi langsung, atau **Unduh jejak audit** untuk menyimpan paketnya.
 5. Di dashboard auditor, buka **Verifikasi audit** dan pilih berkas yang baru diunduh. Hasilnya menunjukkan nomor pengajuan, jumlah revisi yang diperiksa, status akhir, dan risiko. Untuk uji negatif dengan data demo, ubah status akhir pada salinan berkas. Pemeriksaan akan menemukan perbedaan.
 
-Risiko dihitung dengan aturan yang bisa ditelusuri. Data terbatas atau tindakan otomatis ke sistem luar memicu risiko tinggi. Penggunaan data internal tanpa tindakan eksternal memicu risiko sedang. Penggunaan data publik tanpa tindakan eksternal dikelompokkan sebagai risiko rendah. Risiko sedang memerlukan bukti perlindungan data. Risiko tinggi juga memerlukan bukti pengawasan manusia dan evaluasi. Peninjau menentukan keputusan akhir.
+### Aturan risiko
+
+Risiko dihitung dengan aturan yang bisa ditelusuri. Risiko akhir adalah yang tertinggi dari dua bagian ini.
+
+| Data dan otonomi | Risiko |
+| --- | --- |
+| Data terbatas, atau tindakan otomatis ke sistem luar | Tinggi |
+| Data internal tanpa tindakan eksternal | Sedang |
+| Data publik tanpa tindakan eksternal | Rendah |
+
+| Dampak pada orang | Risiko |
+| --- | --- |
+| Infrastruktur penting | Tinggi |
+| AI memengaruhi atau menentukan keputusan tentang seseorang, di bidang sensitif atau dengan kelompok rentan | Tinggi |
+| Hanya salah satu: AI memengaruhi atau menentukan keputusan tentang seseorang, bidang sensitif, atau kelompok rentan | Sedang |
+| Bidang sensitif dan kelompok rentan, tetapi hanya tugas persiapan | Sedang |
+| Tidak satu pun | Rendah |
+
+Bidang sensitif mengikuti [Annex III EU AI Act](https://ai-act-service-desk.ec.europa.eu/en/ai-act/annex-3): ketenagakerjaan, pendidikan, kredit dan asuransi, kesehatan dan layanan publik, biometrik, infrastruktur penting, serta penegakan hukum dan peradilan. Bidang kesehatan dibuat lebih luas daripada Annex III, sedangkan aturan kelompok rentan dan risiko sedang adalah pilihan proyek ini. Hasilnya membantu penyaringan awal dan bukan penilaian hukum.
+
+Pengajuan yang dibuat sebelum pertanyaan dampak tersedia tetap memakai risiko lamanya dan ditandai "Belum dinilai dengan aturan baru". Pertanyaan itu harus dijawab sebelum pengajuan diubah atau diajukan. Paket audit lama tetap bisa diverifikasi, dan hasilnya menyebutkan bahwa aturan lama yang dipakai.
+
+Risiko sedang memerlukan bukti perlindungan data. Risiko tinggi juga memerlukan bukti pengawasan manusia dan evaluasi. Peninjau menentukan keputusan akhir.
 
 ## Cara kerja
 

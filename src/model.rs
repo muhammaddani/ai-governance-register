@@ -68,7 +68,54 @@ pub enum Automation {
     ExternalAction,
 }
 
+/// Where the AI is used. Every area but `General` is sensitive, after Annex III of the EU AI Act.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Area {
+    General,
+    Employment,
+    Education,
+    CreditAndInsurance,
+    HealthAndPublicServices,
+    Biometrics,
+    CriticalInfrastructure,
+    JusticeAndDemocracy,
+}
+
+/// How far the output counts in decisions about a person.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Influence {
+    None,
+    Influences,
+    Decides,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Impact {
+    pub area: Area,
+    pub influence: Influence,
+    pub vulnerable_groups: bool,
+}
+
+impl Impact {
+    fn risk(&self) -> Risk {
+        let sensitive = self.area != Area::General;
+        let judges_people = self.influence != Influence::None;
+        if self.area == Area::CriticalInfrastructure
+            || judges_people && (sensitive || self.vulnerable_groups)
+        {
+            Risk::High
+        } else if judges_people || sensitive || self.vulnerable_groups {
+            Risk::Medium
+        } else {
+            Risk::Low
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Risk {
     Low,
@@ -93,6 +140,9 @@ pub struct RequestFields {
     pub purpose: String,
     pub data_class: DataClass,
     pub automation: Automation,
+    /// Missing in cases recorded before the impact questions existed. These keep their old risk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact: Option<Impact>,
 }
 
 impl RequestFields {
@@ -120,12 +170,26 @@ impl RequestFields {
         Ok(())
     }
 
+    fn require_impact(&self) -> Result<()> {
+        if self.impact.is_none() {
+            return Err(DomainError::Invalid(
+                "Isi bidang penggunaan, pengaruh pada orang, dan kelompok rentan.",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     pub fn risk(&self) -> Risk {
-        match (self.data_class, self.automation) {
+        let risk = match (self.data_class, self.automation) {
             (DataClass::Restricted, _) | (_, Automation::ExternalAction) => Risk::High,
             (DataClass::Internal, _) => Risk::Medium,
             (DataClass::Public, _) => Risk::Low,
-        }
+        };
+        // The impact can only raise the risk.
+        self.impact
+            .as_ref()
+            .map_or(risk, |impact| risk.max(impact.risk()))
     }
 
     pub fn required_controls(&self) -> Vec<Control> {
@@ -219,17 +283,37 @@ pub struct Permissions {
     pub retire: bool,
 }
 
+/// Whether an action is taken now or replayed from a history that may predate the impact questions.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Mode {
+    Live,
+    Replay,
+}
+
 impl Case {
     pub fn create(
         id: u64,
         owner: &Actor,
+        fields: RequestFields,
+        now: OffsetDateTime,
+    ) -> Result<(Self, AuditEvent)> {
+        Self::start(id, owner, fields, now, Mode::Live)
+    }
+
+    pub(crate) fn start(
+        id: u64,
+        owner: &Actor,
         mut fields: RequestFields,
         now: OffsetDateTime,
+        mode: Mode,
     ) -> Result<(Self, AuditEvent)> {
         if owner.role != Role::Requester {
             return Err(DomainError::Forbidden.into());
         }
         fields.validate()?;
+        if mode == Mode::Live {
+            fields.require_impact()?;
+        }
         let case = Self {
             id,
             revision: 1,
@@ -280,6 +364,17 @@ impl Case {
         action: Action,
         now: OffsetDateTime,
     ) -> Result<AuditEvent> {
+        self.transition(actor, revision, action, now, Mode::Live)
+    }
+
+    pub(crate) fn transition(
+        &mut self,
+        actor: &Actor,
+        revision: u64,
+        action: Action,
+        now: OffsetDateTime,
+        mode: Mode,
+    ) -> Result<AuditEvent> {
         if !self.visible_to(actor) {
             return Err(DomainError::NotFound.into());
         }
@@ -302,11 +397,16 @@ impl Case {
                 fields: mut proposed,
             } if permissions.edit => {
                 proposed.validate()?;
+                if mode == Mode::Live || self.fields.impact.is_some() {
+                    proposed.require_impact()?;
+                }
                 let mut note = None;
                 let changed_context = self.fields.data_class != proposed.data_class
                     || self.fields.automation != proposed.automation
                     || self.fields.system != proposed.system
-                    || self.fields.purpose != proposed.purpose;
+                    || self.fields.purpose != proposed.purpose
+                    // Answering the questions for the first time does not change the use itself.
+                    || self.fields.impact.is_some() && self.fields.impact != proposed.impact;
                 if changed_context && !self.evidence.is_empty() {
                     self.evidence.clear();
                     note = Some("Bukti sebelumnya perlu diajukan kembali karena konteks penggunaan berubah.".into());
@@ -354,6 +454,9 @@ impl Case {
                 ("evidence_withdrawn", Some(note))
             }
             Action::Submit if permissions.submit => {
+                if mode == Mode::Live {
+                    self.fields.require_impact()?;
+                }
                 self.status = Status::InReview;
                 ("submitted", None)
             }
@@ -503,7 +606,7 @@ pub struct AuditBundle {
 impl AuditBundle {
     pub fn new(case: Case, audit: Vec<AuditEvent>) -> Self {
         Self {
-            schema_version: 1,
+            schema_version: 2,
             risk: case.fields.risk(),
             case,
             audit,

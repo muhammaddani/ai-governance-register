@@ -1,0 +1,322 @@
+{
+  "audit": [
+    {
+      "action": "created",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:00:00Z",
+      "evidence": null,
+      "fields": {
+        "automation": "external_action",
+        "data_class": "restricted",
+        "department": "Operasi",
+        "purpose": "Merangkum dokumen untuk diperiksa staf.",
+        "system": "Asisten internal",
+        "title": "Ringkasan dokumen"
+      },
+      "note": null,
+      "previous_status": null,
+      "review_on": null,
+      "revision": 1,
+      "status": "draft"
+    },
+    {
+      "action": "evidence_added",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:01:00Z",
+      "evidence": {
+        "control": "evaluation",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      "fields": null,
+      "note": null,
+      "previous_status": "draft",
+      "review_on": null,
+      "revision": 2,
+      "status": "draft"
+    },
+    {
+      "action": "updated",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:02:00Z",
+      "evidence": null,
+      "fields": {
+        "automation": "external_action",
+        "data_class": "restricted",
+        "department": "Operasi",
+        "purpose": "Merangkum dokumen pelanggan.",
+        "system": "Asisten internal",
+        "title": "Ringkasan dokumen"
+      },
+      "note": "Bukti sebelumnya perlu diajukan kembali karena konteks penggunaan berubah.",
+      "previous_status": "draft",
+      "review_on": null,
+      "revision": 3,
+      "status": "draft"
+    },
+    {
+      "action": "submitted",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:03:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": null,
+      "previous_status": "draft",
+      "review_on": null,
+      "revision": 4,
+      "status": "in_review"
+    },
+    {
+      "action": "changes_requested",
+      "actor": {
+        "name": "Nama peninjau",
+        "role": "reviewer",
+        "username": "peninjau"
+      },
+      "at": "2026-12-27T09:04:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": "Alasan keputusan.",
+      "previous_status": "in_review",
+      "review_on": null,
+      "revision": 5,
+      "status": "changes_requested"
+    },
+    {
+      "action": "evidence_added",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:05:00Z",
+      "evidence": {
+        "control": "evaluation",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      "fields": null,
+      "note": null,
+      "previous_status": "changes_requested",
+      "review_on": null,
+      "revision": 6,
+      "status": "changes_requested"
+    },
+    {
+      "action": "evidence_withdrawn",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:06:00Z",
+      "evidence": {
+        "control": "evaluation",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      "evidence_index": 0,
+      "fields": null,
+      "note": "Alasan keputusan.",
+      "previous_status": "changes_requested",
+      "review_on": null,
+      "revision": 7,
+      "status": "changes_requested"
+    },
+    {
+      "action": "evidence_added",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:07:00Z",
+      "evidence": {
+        "control": "data_protection",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      "fields": null,
+      "note": null,
+      "previous_status": "changes_requested",
+      "review_on": null,
+      "revision": 8,
+      "status": "changes_requested"
+    },
+    {
+      "action": "evidence_added",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:08:00Z",
+      "evidence": {
+        "control": "human_oversight",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      "fields": null,
+      "note": null,
+      "previous_status": "changes_requested",
+      "review_on": null,
+      "revision": 9,
+      "status": "changes_requested"
+    },
+    {
+      "action": "evidence_added",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:09:00Z",
+      "evidence": {
+        "control": "evaluation",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      "fields": null,
+      "note": null,
+      "previous_status": "changes_requested",
+      "review_on": null,
+      "revision": 10,
+      "status": "changes_requested"
+    },
+    {
+      "action": "submitted",
+      "actor": {
+        "name": "Nama pengaju",
+        "role": "requester",
+        "username": "pengaju"
+      },
+      "at": "2026-12-27T09:10:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": null,
+      "previous_status": "changes_requested",
+      "review_on": null,
+      "revision": 11,
+      "status": "in_review"
+    },
+    {
+      "action": "approved",
+      "actor": {
+        "name": "Nama peninjau",
+        "role": "reviewer",
+        "username": "peninjau"
+      },
+      "at": "2026-12-27T09:11:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": "Kontrol sudah ditinjau.",
+      "previous_status": "in_review",
+      "review_on": "2027-03-27",
+      "revision": 12,
+      "status": "approved"
+    },
+    {
+      "action": "reopened",
+      "actor": {
+        "name": "Nama peninjau",
+        "role": "reviewer",
+        "username": "peninjau"
+      },
+      "at": "2026-12-27T09:12:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": "Alasan keputusan.",
+      "previous_status": "approved",
+      "review_on": null,
+      "revision": 13,
+      "status": "in_review"
+    },
+    {
+      "action": "approved",
+      "actor": {
+        "name": "Nama peninjau",
+        "role": "reviewer",
+        "username": "peninjau"
+      },
+      "at": "2026-12-27T09:13:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": "Kontrol sudah ditinjau.",
+      "previous_status": "in_review",
+      "review_on": "2027-06-27",
+      "revision": 14,
+      "status": "approved"
+    },
+    {
+      "action": "retired",
+      "actor": {
+        "name": "Nama peninjau",
+        "role": "reviewer",
+        "username": "peninjau"
+      },
+      "at": "2026-12-27T09:14:00Z",
+      "evidence": null,
+      "fields": null,
+      "note": "Alasan keputusan.",
+      "previous_status": "approved",
+      "review_on": null,
+      "revision": 15,
+      "status": "retired"
+    }
+  ],
+  "case": {
+    "evidence": [
+      {
+        "control": "data_protection",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      {
+        "control": "human_oversight",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      },
+      {
+        "control": "evaluation",
+        "label": "Bukti",
+        "reference": "DOK-1"
+      }
+    ],
+    "fields": {
+      "automation": "external_action",
+      "data_class": "restricted",
+      "department": "Operasi",
+      "purpose": "Merangkum dokumen pelanggan.",
+      "system": "Asisten internal",
+      "title": "Ringkasan dokumen"
+    },
+    "id": 7,
+    "owner": {
+      "name": "Nama pengaju",
+      "role": "requester",
+      "username": "pengaju"
+    },
+    "review_on": null,
+    "revision": 15,
+    "status": "retired",
+    "updated_at": "2026-12-27T09:14:00Z"
+  },
+  "risk": "high",
+  "schema_version": 1
+}

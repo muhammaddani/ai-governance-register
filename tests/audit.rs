@@ -4,7 +4,7 @@ mod common;
 
 use ai_governance_register::{
     audit, fixtures,
-    model::{Action, AuditBundle, Control, Risk, Status},
+    model::{Action, Area, AuditBundle, Control, Impact, Influence, Risk, Status},
 };
 use common::{CONTROLS, History, NOW, STATUSES, add, approve, high_risk, owner, reviewer};
 use serde_json::{Value, json};
@@ -58,10 +58,66 @@ fn unmodified_histories_are_verified_after_a_json_round_trip() {
         assert_eq!(report.final_status, status);
         assert_eq!(report.revisions_checked, events);
         assert_eq!(report.risk, Risk::High);
+        assert!(report.impact_assessed);
     }
     let report = verify(&package(full_history())).unwrap();
     assert_eq!(report.final_status, Status::Retired);
     assert_eq!(report.revisions_checked, 15);
+}
+
+/// Exported by the release before the impact questions, with the same actions as `full_history`.
+fn version_1_package() -> Value {
+    serde_json::from_str(include_str!("data/package-v1.json")).unwrap()
+}
+
+#[test]
+fn packages_from_before_the_impact_questions_are_still_verified() {
+    let package = version_1_package();
+    assert_eq!(package["schema_version"], 1);
+    let report = verify(&package).unwrap();
+    assert_eq!(report.revisions_checked, 15);
+    assert_eq!(report.final_status, Status::Retired);
+    assert_eq!(report.risk, Risk::High);
+    assert!(!report.impact_assessed);
+
+    let mut tampered = package.clone();
+    tampered["audit"][11]["note"] = json!("Catatan lain.");
+    tampered["audit"][11]["actor"]["role"] = json!("auditor");
+    assert!(verify(&tampered).is_err());
+}
+
+#[test]
+fn an_older_case_can_be_continued_with_the_new_questions() {
+    let mut older = version_1_package();
+    // The state after the reviewer asked for changes, at revision 5.
+    older["audit"].as_array_mut().unwrap().truncate(5);
+    older["case"]["revision"] = json!(5);
+    older["case"]["status"] = json!("changes_requested");
+    older["case"]["evidence"] = json!([]);
+    older["case"]["updated_at"] = older["audit"][4]["at"].clone();
+    assert!(!verify(&older).unwrap().impact_assessed);
+
+    let AuditBundle { case, audit, .. } = serde_json::from_value(older).unwrap();
+    let mut answered = case.fields.clone();
+    answered.impact = Some(Impact {
+        area: Area::Employment,
+        influence: Influence::Influences,
+        vulnerable_groups: false,
+    });
+    let history = History { case, audit }
+        .act(&owner(), Action::Edit { fields: answered })
+        .act(&owner(), Action::Submit);
+    let report = verify(&package(history)).unwrap();
+    assert!(report.impact_assessed);
+    assert_eq!(report.revisions_checked, 7);
+}
+
+#[test]
+fn removing_every_impact_answer_is_visible_in_the_report() {
+    let mut stripped = package(History::reaching(Status::InReview));
+    stripped["case"]["fields"]["impact"] = Value::Null;
+    stripped["audit"][0]["fields"]["impact"] = Value::Null;
+    assert!(!verify(&stripped).unwrap().impact_assessed);
 }
 
 #[test]
@@ -76,8 +132,19 @@ fn demo_cases_have_a_verifiable_history() {
 #[test]
 fn modified_packages_are_refused() {
     type Change = fn(&mut Value);
-    let changes: [(&str, Change); 30] = [
-        ("format version", |p| p["schema_version"] = json!(2)),
+    let changes: [(&str, Change); 34] = [
+        ("unknown format version", |p| p["schema_version"] = json!(3)),
+        ("older format version", |p| p["schema_version"] = json!(1)),
+        ("final impact", |p| {
+            p["case"]["fields"]["impact"]["area"] = json!("employment")
+        }),
+        ("impact in the last edit", |p| {
+            p["audit"][2]["fields"]["impact"]["influence"] = json!("decides")
+        }),
+        ("impact removed by an edit", |p| {
+            p["audit"][2]["fields"]["impact"] = Value::Null;
+            p["case"]["fields"]["impact"] = Value::Null;
+        }),
         ("risk", |p| p["risk"] = json!("low")),
         ("case number zero", |p| p["case"]["id"] = json!(0)),
         ("final status", |p| p["case"]["status"] = json!("approved")),

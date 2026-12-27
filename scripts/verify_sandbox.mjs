@@ -22,7 +22,9 @@ assert.equal(login(first, "pengaju").role, "requester");
 const fields = {
   title: "Evaluasi asisten pelanggan", department: "Operasi", system: "Asisten internal",
   purpose: "Merangkum tiket menggunakan data fiktif.", data_class: "restricted", automation: "advice",
+  impact: { area: "general", influence: "none", vulnerable_groups: false },
 };
+assert.throws(() => first.request(cases, { method: "POST", body: { ...fields, impact: undefined } }), { status: 400 });
 const draft = first.request(cases, { method: "POST", body: fields });
 let item = update(first, draft, { type: "submit" });
 assert.equal(login(first, "peninjau").role, "reviewer");
@@ -62,6 +64,13 @@ const reopenedTab = sandboxClient(new WebAssembly.Instance(wasm).exports, storag
 assert.deepEqual(reopenedTab.request(auditPath), exported);
 login(isolated, "auditor");
 assert.equal(list(isolated).length, 4);
+login(isolated, "pengaju");
+const screening = isolated.request(cases, { method: "POST", body: {
+  ...fields, data_class: "public", impact: { area: "employment", influence: "influences", vulnerable_groups: false },
+} });
+assert.equal(screening.risk, "high");
+isolated.reset();
+login(isolated, "auditor");
 assert.throws(() => isolated.request(auditPath), { status: 404 });
 first.reset();
 assert.equal(first.request("/api/session"), null);

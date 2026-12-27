@@ -128,6 +128,8 @@ dialog::backdrop { background: rgb(14 22 43 / 56%); }
 .detail-heading { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
 .form-grid, .details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 .details-grid { margin: 0; }
+.impact-fields { display: grid; gap: .8rem; min-width: 0; margin: 0; padding: .8rem .9rem 1rem; border: 1px solid var(--rule); border-radius: .5rem; }
+.impact-fields legend { padding: 0 .35rem; font-weight: 700; }
 .details-grid dt { color: var(--muted); font-size: .86rem; }
 .details-grid dd { margin: .23rem 0 0; font-weight: 650; overflow-wrap: anywhere; }
 .list { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; }

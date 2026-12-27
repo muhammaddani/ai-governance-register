@@ -21,6 +21,21 @@ const roleGuidance = {
 const risks = { low: "Rendah", medium: "Sedang", high: "Tinggi" };
 const classes = { public: "Publik", internal: "Internal", restricted: "Terbatas" };
 const automation = { advice: "Memberi saran", external_action: "Tindakan eksternal" };
+const areas = {
+  general: "Umum atau pendukung internal",
+  employment: "Rekrutmen dan ketenagakerjaan",
+  education: "Pendidikan",
+  credit_and_insurance: "Kredit dan asuransi",
+  health_and_public_services: "Kesehatan, bantuan, dan layanan publik",
+  biometrics: "Biometrik dan pengenalan emosi",
+  critical_infrastructure: "Infrastruktur penting",
+  justice_and_democracy: "Penegakan hukum, imigrasi, peradilan, dan pemilu",
+};
+const influences = {
+  none: "Tidak menilai orang, atau hanya tugas persiapan",
+  influences: "Memengaruhi keputusan tentang seseorang",
+  decides: "Menentukan keputusan tentang seseorang",
+};
 const controls = {
   data_protection: "Pelindungan data",
   human_oversight: "Pengawasan manusia",
@@ -219,7 +234,16 @@ function optionList(values) {
 }
 
 function auditSummary(result) {
-  return `${caseLabel(result.case_id)} konsisten. ${result.revisions_checked} revisi diperiksa · ${statuses[result.final_status]} · Risiko ${risks[result.risk].toLowerCase()}.`;
+  return `${caseLabel(result.case_id)} konsisten. ${result.revisions_checked} revisi diperiksa · ${statuses[result.final_status]} · Risiko ${risks[result.risk].toLowerCase()}.${result.impact_assessed ? "" : " Risiko memakai aturan lama karena dampak pada orang belum dinilai."}`;
+}
+
+function impactFields(impact) {
+  if (!impact) return [field("Dampak pada orang", "Belum dinilai dengan aturan baru")];
+  return [
+    field("Bidang penggunaan", areas[impact.area]),
+    field("Pengaruh pada orang", influences[impact.influence]),
+    field("Kelompok rentan terdampak", impact.vulnerable_groups ? "Ya" : "Tidak"),
+  ];
 }
 
 function renderDetail({ case: item, audit }) {
@@ -236,6 +260,7 @@ function renderDetail({ case: item, audit }) {
       field("Alat atau sistem AI", item.fields.system),
       field("Kelas data", classes[item.fields.data_class]),
       field("Tingkat otonomi", automation[item.fields.automation]),
+      ...impactFields(item.fields.impact),
       field("Tinjau ulang", formatDate(item.review_on)),
     ),
   );
@@ -383,7 +408,7 @@ function showEditor(item = null) {
   const form = $("editor-form");
   form.reset();
   if (item) {
-    for (const [name, value] of Object.entries(item.fields)) {
+    for (const [name, value] of Object.entries({ ...item.fields, ...item.fields.impact })) {
       if (form.elements.namedItem(name)) form.elements.namedItem(name).value = value;
     }
   }
@@ -487,7 +512,8 @@ $("audit-form").addEventListener("submit", async (event) => {
 $("editor-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
-  const fields = Object.fromEntries(new FormData(form));
+  const { area, influence, vulnerable_groups: vulnerable, ...fields } = Object.fromEntries(new FormData(form));
+  fields.impact = { area, influence, vulnerable_groups: vulnerable === "true" };
   const submit = form.querySelector("button[type='submit']");
   submit.disabled = true;
   alertMessage($("editor-error"));
@@ -508,6 +534,9 @@ $("editor-form").addEventListener("submit", async (event) => {
     submit.disabled = false;
   }
 });
+
+$("editor-form").elements.area.append(...optionList(areas));
+$("editor-form").elements.influence.append(...optionList(influences));
 
 if (publicDemo) {
   $("login-form").hidden = true;

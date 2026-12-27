@@ -117,6 +117,19 @@
           <select name="automation"><option value="advice">Memberi saran</option><option value="external_action">Melakukan tindakan eksternal</option></select>
         </label>
       </div>
+      <fieldset class="impact-fields">
+        <legend>Dampak pada orang</legend>
+        <label>Bidang penggunaan
+          <select name="area" required><option value="">Pilih bidang</option></select>
+        </label>
+        <label>Pengaruh pada orang
+          <select name="influence" required aria-describedby="influence-hint"><option value="">Pilih pengaruh</option></select>
+        </label>
+        <p id="influence-hint" class="detail-subtitle">Pilih “memengaruhi” jika AI menilai, memberi peringkat, atau membuat profil seseorang, walaupun keputusan akhir dibuat oleh manusia.</p>
+        <label>Berdampak pada kelompok rentan, seperti anak, lansia, atau penyandang disabilitas?
+          <select name="vulnerable_groups" required><option value="">Pilih jawaban</option><option value="false">Tidak</option><option value="true">Ya</option></select>
+        </label>
+      </fieldset>
       <p id="editor-error" class="form-error" role="alert" hidden></p>
       <div class="button-row"><button type="submit" class="button primary">Simpan draf</button></div>
     </form>

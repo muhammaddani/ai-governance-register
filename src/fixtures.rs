@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::model::{
-    Action, Actor, AuditEvent, Automation, Case, Control, DataClass, RequestFields, Role,
+    Action, Actor, Area, AuditEvent, Automation, Case, Control, DataClass, Impact, Influence,
+    RequestFields, Role,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -132,6 +133,11 @@ fn demo_fields(
         purpose: purpose.into(),
         data_class,
         automation,
+        impact: Some(Impact {
+            area: Area::General,
+            influence: Influence::None,
+            vulnerable_groups: false,
+        }),
     }
 }
 

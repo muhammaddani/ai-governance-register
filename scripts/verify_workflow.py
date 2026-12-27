@@ -106,9 +106,12 @@ def run_workflow(endpoint, accounts=None, test_title="Uji register dokumen pelan
         "purpose": "Menyusun ringkasan untuk diverifikasi staf.",
         "data_class": "restricted",
         "automation": "advice",
+        "impact": {"area": "general", "influence": "none", "vulnerable_groups": False},
     }
     auditor.request("/api/cases", method="POST", body=fields, expected=403)
     reviewer.request("/api/cases", method="POST", body=fields, expected=403)
+    unanswered = {key: value for key, value in fields.items() if key != "impact"}
+    owner.request("/api/cases", method="POST", body=unanswered, expected=400)
     case = owner.request("/api/cases", method="POST", body=fields, expected=201)
     assert case["risk"] == "high" and case["status"] == "draft" and case["revision"] == 1
     assert case["missing_controls"] == case["required_controls"] and len(case["required_controls"]) == 3
@@ -146,7 +149,7 @@ def run_workflow(endpoint, accounts=None, test_title="Uji register dokumen pelan
     assert case["status"] == "approved" and case["review_on"] == review_date and case["revision"] == 12
     path = f"/api/cases/{case['id']}"
     exported = auditor.request(path + "/export")
-    assert exported["schema_version"] == 1
+    assert exported["schema_version"] == 2
     assert [event["revision"] for event in exported["audit"]] == list(range(1, 13))
     assert exported["audit"][2]["action"] == "updated" and exported["audit"][2]["note"]
     withdrawn = next(event for event in exported["audit"] if event["action"] == "evidence_withdrawn")
@@ -154,7 +157,7 @@ def run_workflow(endpoint, accounts=None, test_title="Uji register dokumen pelan
     assert exported["audit"][-1]["actor"]["role"] == "reviewer"
     verify = "/api/audit/verify"
     report = auditor.request(verify, method="POST", body=exported)
-    assert report["revisions_checked"] == 12
+    assert report["revisions_checked"] == 12 and report["impact_assessed"]
     assert auditor.request(path + "/verification") == report
     reviewer.request(path + "/verification", expected=403)
     auditor.request("/api/cases/99999/verification", expected=404)

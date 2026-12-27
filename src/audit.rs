@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::model::{Action, AuditBundle, AuditEvent, Case, Risk, Status};
+use crate::model::{Action, AuditBundle, AuditEvent, Case, Mode, Risk, Status};
 
 #[derive(Serialize)]
 pub struct Verification {
@@ -10,11 +10,13 @@ pub struct Verification {
     pub revisions_checked: usize,
     pub final_status: Status,
     pub risk: Risk,
+    /// False if the risk follows the older rules, which did not ask about the impact on people.
+    pub impact_assessed: bool,
 }
 
 pub fn verify(bundle: &AuditBundle) -> Result<Verification> {
     ensure!(
-        bundle.schema_version == 1,
+        matches!(bundle.schema_version, 1 | 2),
         "Versi format audit tidak didukung."
     );
     ensure!(bundle.case.id != 0, "Nomor pengajuan tidak valid.");
@@ -26,9 +28,14 @@ pub fn verify(bundle: &AuditBundle) -> Result<Verification> {
         .fields
         .clone()
         .context("Revisi 1 tidak memuat rincian pengajuan.")?;
-    let (mut case, generated) =
-        Case::create(bundle.case.id, &first.actor, fields, event_time(first)?)
-            .context("Revisi 1 tidak dapat diputar ulang")?;
+    let (mut case, generated) = Case::start(
+        bundle.case.id,
+        &first.actor,
+        fields,
+        event_time(first)?,
+        Mode::Replay,
+    )
+    .context("Revisi 1 tidak dapat diputar ulang")?;
     compare(first, &generated)?;
 
     for event in subsequent {
@@ -39,13 +46,24 @@ pub fn verify(bundle: &AuditBundle) -> Result<Verification> {
         );
         let action = replay_action(event).with_context(|| format!("Revisi {}", event.revision))?;
         let generated = case
-            .apply(&event.actor, case.revision, action, event_time(event)?)
+            .transition(
+                &event.actor,
+                case.revision,
+                action,
+                event_time(event)?,
+                Mode::Replay,
+            )
             .with_context(|| format!("Revisi {} tidak dapat diputar ulang", event.revision))?;
         compare(event, &generated)?;
     }
     ensure!(
         case == bundle.case,
         "Rincian pengajuan akhir berbeda dari hasil pemutaran ulang."
+    );
+    let impact_assessed = case.fields.impact.is_some();
+    ensure!(
+        bundle.schema_version == 2 || !impact_assessed,
+        "Versi format audit tidak sesuai dengan isinya."
     );
     let risk = case.fields.risk();
     ensure!(
@@ -57,6 +75,7 @@ pub fn verify(bundle: &AuditBundle) -> Result<Verification> {
         revisions_checked: bundle.audit.len(),
         final_status: case.status,
         risk,
+        impact_assessed,
     })
 }
 

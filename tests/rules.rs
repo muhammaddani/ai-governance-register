@@ -3,8 +3,8 @@
 mod common;
 
 use ai_governance_register::model::{
-    Action, Actor, Automation, Case, Control, DataClass, DomainError, RequestFields, Risk, Role,
-    Status,
+    Action, Actor, Area, Automation, Case, Control, DataClass, DomainError, Impact, Influence,
+    RequestFields, Risk, Role, Status,
 };
 use anyhow::Result;
 use common::{
@@ -83,6 +83,119 @@ fn data_class_and_automation_determine_risk_and_controls() {
         assert_eq!(request.risk(), risk, "{context}");
         assert_eq!(request.required_controls(), controls, "{context}");
     }
+}
+
+fn every_impact() -> Vec<Impact> {
+    let mut all = Vec::new();
+    for area in [
+        Area::General,
+        Area::Employment,
+        Area::Education,
+        Area::CreditAndInsurance,
+        Area::HealthAndPublicServices,
+        Area::Biometrics,
+        Area::CriticalInfrastructure,
+        Area::JusticeAndDemocracy,
+    ] {
+        for influence in [Influence::None, Influence::Influences, Influence::Decides] {
+            for vulnerable_groups in [false, true] {
+                all.push(Impact {
+                    area,
+                    influence,
+                    vulnerable_groups,
+                });
+            }
+        }
+    }
+    all
+}
+
+#[test]
+fn impact_on_people_determines_the_risk_of_harmless_data() {
+    for impact in every_impact() {
+        let expected = match (impact.area, impact.influence, impact.vulnerable_groups) {
+            (Area::CriticalInfrastructure, _, _) => Risk::High,
+            (Area::General, Influence::None, false) => Risk::Low,
+            (Area::General, Influence::None, true) => Risk::Medium,
+            (Area::General, _, false) => Risk::Medium,
+            (Area::General, _, true) => Risk::High,
+            (_, Influence::None, _) => Risk::Medium,
+            (_, _, _) => Risk::High,
+        };
+        let request = RequestFields {
+            impact: Some(impact.clone()),
+            ..fields(DataClass::Public, Automation::Advice)
+        };
+        assert_eq!(request.risk(), expected, "{impact:?}");
+    }
+}
+
+#[test]
+fn impact_on_people_never_lowers_the_risk() {
+    for data_class in [
+        DataClass::Public,
+        DataClass::Internal,
+        DataClass::Restricted,
+    ] {
+        for automation in [Automation::Advice, Automation::ExternalAction] {
+            let without = RequestFields {
+                impact: None,
+                ..fields(data_class, automation)
+            };
+            for impact in every_impact() {
+                let with = RequestFields {
+                    impact: Some(impact),
+                    ..without.clone()
+                };
+                assert!(with.risk() >= without.risk(), "{with:?}");
+            }
+            assert_eq!(fields(data_class, automation).risk(), without.risk());
+        }
+    }
+}
+
+#[test]
+fn new_cases_and_edits_must_state_the_impact() {
+    let unanswered = RequestFields {
+        impact: None,
+        ..high_risk()
+    };
+    assert_invalid(Case::create(1, &owner(), unanswered.clone(), NOW), "create");
+    for status in [Status::Draft, Status::ChangesRequested] {
+        let mut case = History::reaching(status).case;
+        let revision = case.revision;
+        let edit = Action::Edit {
+            fields: unanswered.clone(),
+        };
+        let error = refused(&mut case, &owner(), revision, edit);
+        assert!(matches!(error, DomainError::Invalid(_)));
+    }
+}
+
+#[test]
+fn a_draft_from_before_the_impact_questions_needs_answers_first() {
+    let mut case = History::reaching(Status::Draft).case;
+    let answered = case.fields.clone();
+    case.fields.impact = None;
+    let revision = case.revision;
+    let error = refused(&mut case, &owner(), revision, Action::Submit);
+    assert!(matches!(error, DomainError::Invalid(_)));
+
+    let unanswered = Action::Edit {
+        fields: case.fields.clone(),
+    };
+    let error = refused(&mut case, &owner(), revision, unanswered);
+    assert!(matches!(error, DomainError::Invalid(_)));
+
+    let edit = Action::Edit { fields: answered };
+    case.apply(&owner(), revision, edit, NOW).unwrap();
+    assert_eq!(
+        case.evidence.len(),
+        3,
+        "the answers alone discard no evidence"
+    );
+    case.apply(&owner(), case.revision, Action::Submit, NOW)
+        .unwrap();
 }
 
 #[test]
@@ -228,13 +341,18 @@ fn approval_needs_evidence_for_every_required_control() {
 #[test]
 fn changing_how_the_ai_is_used_discards_the_evidence() {
     type Change = fn(&mut RequestFields);
-    let changes: [(&str, Change, bool); 6] = [
+    let changes: [(&str, Change, bool); 7] = [
         ("title", |f| f.title = "Lain".into(), true),
         ("department", |f| f.department = "Lain".into(), true),
         ("system", |f| f.system = "Lain".into(), false),
         ("purpose", |f| f.purpose = "Lain".into(), false),
         ("data class", |f| f.data_class = DataClass::Internal, false),
         ("automation", |f| f.automation = Automation::Advice, false),
+        (
+            "impact",
+            |f| f.impact.as_mut().unwrap().vulnerable_groups = true,
+            false,
+        ),
     ];
     for (name, change, kept) in changes {
         let mut case = History::reaching(Status::Draft).case;

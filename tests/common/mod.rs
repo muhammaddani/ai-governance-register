@@ -1,5 +1,6 @@
 use ai_governance_register::model::{
-    Action, Actor, AuditEvent, Automation, Case, Control, DataClass, RequestFields, Role, Status,
+    Action, Actor, Area, AuditEvent, Automation, Case, Control, DataClass, Impact, Influence,
+    RequestFields, Role, Status,
 };
 use time::{Duration, OffsetDateTime, macros::datetime};
 
@@ -42,6 +43,11 @@ pub fn fields(data_class: DataClass, automation: Automation) -> RequestFields {
         purpose: "Merangkum dokumen untuk diperiksa staf.".into(),
         data_class,
         automation,
+        impact: Some(Impact {
+            area: Area::General,
+            influence: Influence::None,
+            vulnerable_groups: false,
+        }),
     }
 }
 
