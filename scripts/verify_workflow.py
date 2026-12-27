@@ -12,6 +12,7 @@ import queue
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -65,6 +66,7 @@ class Client:
             response = error
         with response:
             payload = response.read()
+            self.status, self.headers = response.status, response.headers
             allowed = expected if isinstance(expected, tuple) else (expected,)
             assert response.status in allowed, (method, path, response.status, expected, payload)
             return json.loads(payload) if payload else None
@@ -170,6 +172,66 @@ def run_workflow(endpoint, accounts=None, test_title="Uji register dokumen pelan
     return path, exported
 
 
+def verify_login_limit(endpoint):
+    """Guess passwords until accounts are limited. This blocks them, so use a disposable server."""
+
+    def attempt(username, password="salah-sekali-2026"):
+        client = Client(endpoint)
+        body = client.request(
+            "/api/session", method="POST", body={"username": username, "password": password}, expected=(200, 401, 429, 503)
+        )
+        return client.status, body, client.headers
+
+    # A faster answer would reveal that an account does not exist. The fastest of three is least noisy.
+    def seconds(username):
+        started = time.perf_counter()
+        assert attempt(username)[0] == 401
+        return time.perf_counter() - started
+
+    timings = [(seconds("tanpa-akun"), seconds("auditor")) for _ in range(3)]
+    unknown, known = map(min, zip(*timings))
+    assert 0.5 < unknown / known < 2, timings
+
+    owner = Client(endpoint)
+    owner.login("pengaju")
+    # A successful login starts the count again.
+    for _ in range(2):
+        assert [attempt("pengaju")[0] for _ in range(4)] == [401] * 4
+        assert attempt("pengaju", "demo-pengaju-2026")[0] == 200
+
+    # The answers must not reveal whether an account exists.
+    answers = {}
+    for name in ("pengaju", "tidak-ada"):
+        answers[name] = [attempt(name)[:2] for _ in range(6)]
+        assert [status for status, _ in answers[name]] == [401] * 5 + [429], answers[name]
+    assert answers["pengaju"] == answers["tidak-ada"]
+
+    # The correct password is refused as well. Otherwise guessing could simply go on.
+    for name in ("pengaju", "  pengaju "):
+        status, body, headers = attempt(name, "demo-pengaju-2026")
+        assert status == 429 and "15 menit" in body["error"], (status, body)
+        assert 840 < int(headers["Retry-After"]) <= 900, headers["Retry-After"]
+        assert "Set-Cookie" not in headers
+    assert owner.request("/api/session")["username"] == "pengaju"
+    assert attempt("auditor", "demo-auditor-2026")[0] == 200
+
+    # Parallel requests get no extra guesses.
+    def guess_until_limited(_):
+        refused = 0
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            status = attempt("peninjau")[0]
+            if status == 429:
+                return refused
+            refused += status == 401
+            if status == 503:  # all password workers are busy
+                time.sleep(0.02)
+        raise AssertionError("The account was never limited")
+
+    with ThreadPoolExecutor(max_workers=8) as worker:
+        assert sum(worker.map(guess_until_limited, range(8))) == 5
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -196,7 +258,9 @@ def main():
             item = reviewer.request(path)["case"]
             updated = reviewer.action(item, {"type": "reopen", "note": "Mulai peninjauan berkala."})
             assert updated["status"] == "in_review" and updated["review_on"] is None
-    print("HTTP workflow passed: access roles, evidence, concurrent decisions, audit verification, restart, and re-review.")
+        with server(binary, Path(temporary) / "login.redb") as endpoint:
+            verify_login_limit(endpoint)
+    print("HTTP workflow passed: access roles, evidence, concurrent decisions, audit verification, restart, re-review, and login limits.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
@@ -14,7 +17,7 @@ use serde_json::json;
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use crate::{
-    auth::{SESSION_AGE, Sessions},
+    auth::{LoginLimiter, PasswordCheck, SESSION_AGE, Sessions},
     origin::Origin,
     store::Store,
 };
@@ -33,19 +36,23 @@ struct App {
     store: Arc<Store>,
     sessions: Arc<Sessions>,
     password_workers: Arc<Semaphore>,
+    login_limiter: Arc<LoginLimiter>,
+    password_check: Arc<PasswordCheck>,
     origin: Origin,
     demo: bool,
 }
 
-pub fn router(store: Store, demo: bool, origin: Origin) -> Router {
+pub fn router(store: Store, demo: bool, origin: Origin) -> anyhow::Result<Router> {
     let app = App {
         store: Arc::new(store),
         sessions: Arc::new(Sessions::default()),
         password_workers: Arc::new(Semaphore::new(4)),
+        login_limiter: Arc::new(LoginLimiter::default()),
+        password_check: Arc::new(PasswordCheck::new()?),
         origin: origin.clone(),
         demo,
     };
-    Router::new()
+    Ok(Router::new()
         .route(
             "/",
             get(|| async { Html(include_str!("../web/index.html")) }),
@@ -82,7 +89,7 @@ pub fn router(store: Store, demo: bool, origin: Origin) -> Router {
         .route("/api/audit/verify", post(verify_audit))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn_with_state(origin, security_headers))
-        .with_state(app)
+        .with_state(app))
 }
 
 async fn security_headers(State(origin): State<Origin>, request: Request, next: Next) -> Response {
@@ -203,6 +210,43 @@ struct Credentials {
     password: String,
 }
 
+enum Login {
+    Accepted(Actor),
+    Refused,
+    Blocked(Duration),
+}
+
+fn check_login(
+    store: &Store,
+    limiter: &LoginLimiter,
+    check: &PasswordCheck,
+    credentials: &Credentials,
+) -> anyhow::Result<Login> {
+    let username = credentials.username.trim();
+    let user = store.user(username)?;
+    if let Some(wait) = limiter.admit(username, user.is_some(), Instant::now())? {
+        return Ok(Login::Blocked(wait));
+    }
+    let Some(actor) = check.actor(user, &credentials.password) else {
+        return Ok(Login::Refused);
+    };
+    limiter.reset(username);
+    Ok(Login::Accepted(actor))
+}
+
+fn login_blocked(wait: Duration) -> Response {
+    let seconds = wait.as_millis().div_ceil(1000);
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, seconds.to_string())],
+        Json(json!({ "error": format!(
+            "Terlalu banyak percobaan masuk untuk akun ini. Coba lagi dalam {} menit.",
+            seconds.div_ceil(60)
+        ) })),
+    )
+        .into_response()
+}
+
 async fn login(
     State(app): State<App>,
     headers: HeaderMap,
@@ -210,8 +254,10 @@ async fn login(
 ) -> ApiResult<Response> {
     check_mutation(&headers)?;
     let store = Arc::clone(&app.store);
-    let authenticated = if credentials.username.len() > 48 || credentials.password.len() > 256 {
-        None
+    let limiter = Arc::clone(&app.login_limiter);
+    let check = Arc::clone(&app.password_check);
+    let outcome = if credentials.username.len() > 48 || credentials.password.len() > 256 {
+        Login::Refused
     } else {
         let permit = app.password_workers.try_acquire_owned().map_err(|_| {
             ApiError(
@@ -221,21 +267,20 @@ async fn login(
         })?;
         background(move || {
             let _permit = permit;
-            store
-                .user(credentials.username.trim())
-                .map(|user| {
-                    user.and_then(|user| user.accepts(&credentials.password).then_some(user.actor))
-                })
-                .map_err(ApiError::from)
+            check_login(&store, &limiter, &check, &credentials).map_err(ApiError::from)
         })
         .await?
     };
-    let authenticated = authenticated.ok_or_else(|| {
-        ApiError(
-            StatusCode::UNAUTHORIZED,
-            "Nama pengguna atau kata sandi salah.".into(),
-        )
-    })?;
+    let authenticated = match outcome {
+        Login::Accepted(actor) => actor,
+        Login::Refused => {
+            return Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Nama pengguna atau kata sandi salah.".into(),
+            ));
+        }
+        Login::Blocked(wait) => return Ok(login_blocked(wait)),
+    };
 
     let token = app.sessions.issue(authenticated.clone())?;
     if let Some(previous) = cookie(&headers) {

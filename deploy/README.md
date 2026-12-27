@@ -28,6 +28,10 @@ sudo systemctl start register-ai
 
 Use `set-password <username> --password-stdin` with the same database path to rotate a credential while the server is stopped. Copy the redb file or snapshot the disk while the service is stopped for a consistent offline backup. Store backups outside the VM and protect them as application data.
 
+## Login limits
+
+After five failed logins within 15 minutes, the server answers further logins for that account with status 429 until 15 minutes after the first failure, even if the password is correct. Open sessions keep working. Anyone who knows a username can therefore keep that account from logging in. Restarting the service clears the counts, and it also ends all sessions. The limit is per account, so restrict access by network or add a per-address limit in front of Caddy if the server is reachable from the internet.
+
 ## Verify over HTTPS
 
 `scripts/verify_hosted.py` reads three distinct account credentials from stdin as JSON keyed by `requester`, `reviewer`, and `auditor`. Each account has `name` and `password` fields. Use synthetic test accounts and cases. The script exercises mandatory evidence, conflicting decisions, role restrictions, audit export, and replay. It emits the case number and a digest of the audit export. After restarting the service, rerun it with `--case` and `--sha256` to verify the same audit record without changing it.

@@ -136,7 +136,7 @@ async fn serve(demo: bool) -> Result<()> {
         store.seed_demo()?;
     }
     println!("Local: http://{address}");
-    axum::serve(listener, web::router(store, demo, origin))
+    axum::serve(listener, web::router(store, demo, origin)?)
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

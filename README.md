@@ -74,6 +74,8 @@ flowchart LR
 
 Server menyimpan perubahan kasus dan riwayat dalam satu transaksi. Nomor revisi mencegah tindakan dari halaman lama menimpa perubahan yang lebih baru. Kata sandi di-hash dengan Argon2 dan sesi kedaluwarsa setelah delapan jam. Database tetap ada saat server dimulai ulang, sementara sesi disimpan di memori server.
 
+Setelah lima percobaan masuk yang gagal dalam 15 menit, akun itu tidak bisa dipakai untuk masuk sampai 15 menit sejak kegagalan pertama, meskipun kata sandinya benar. Sesi yang sudah terbuka tetap berjalan. Hitungannya disimpan di memori dan hilang saat server dimulai ulang. Nama yang tidak terdaftar mendapat jawaban yang sama, dalam waktu yang setara, supaya tidak ketahuan akun mana yang ada.
+
 Mode `serve` menjalankan register lokal dengan database `data/register.redb`. Gunakan `AI_REGISTER_PASSWORD` untuk memasok kata sandi ke proses `add-user`, lalu hapus variabel itu setelah akun dibuat.
 
 ```sh
@@ -101,9 +103,9 @@ cargo build --locked
 python scripts/verify_workflow.py target/debug/ai-governance-register
 ```
 
-`cargo test` menguji aturan risiko, izin tiap peran, syarat persetujuan, pemeriksaan paket audit, dan penyimpanan riwayat. Skrip Python menguji alur lengkap lewat HTTP.
+`cargo test` menguji aturan risiko, izin tiap peran, syarat persetujuan, pemeriksaan paket audit, penyimpanan riwayat, dan batas percobaan masuk. Skrip Python menguji alur lengkap lewat HTTP.
 
-Skenario HTTP mencakup hak akses ketiga peran, bukti wajib, revisi kedaluwarsa, persetujuan, ekspor audit, dan peninjauan ulang setelah server dimulai ulang. Pengujian WebAssembly memeriksa perpindahan peran, pemulihan data di tab yang sama, dan isolasi antara dua sesi demo.
+Skenario HTTP mencakup hak akses ketiga peran, bukti wajib, revisi kedaluwarsa, persetujuan, ekspor audit, batas percobaan masuk, dan peninjauan ulang setelah server dimulai ulang. Pengujian WebAssembly memeriksa perpindahan peran, pemulihan data di tab yang sama, dan isolasi antara dua sesi demo.
 
 ```sh
 rustup target add wasm32-unknown-unknown
